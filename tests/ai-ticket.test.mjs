@@ -85,6 +85,120 @@ test('ticket older than 3000ms is rejected expired-ticket', () => {
   assert.equal(counts[REASON.TICKET_USED], 1);
 });
 
+test('expired ticket + refreshUnchanged + identical frame refreshes once without expired rejection', () => {
+  let clock = 0;
+  const manager = new FrameTicketManager({ now: () => clock });
+  const rgba = makeRgba(100, 200, 128);
+  const ticket = manager.issue({ width: 100, height: 200, rgba });
+
+  clock = TICKET_MAX_AGE_MS + 1;
+  const verdict = manager.validateAndConsume(ticket, {
+    frame: { data: rgba, width: 100, height: 200 },
+    refreshUnchanged: true,
+  });
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.refreshed, true);
+  assert.equal(verdict.mad, 0);
+
+  // Age was the only failed check; no expired-ticket metric is recorded.
+  assert.equal(manager.rejectionCounts()[REASON.EXPIRED] ?? 0, 0);
+
+  // The old ticket is spent by the refresh and can never be replayed.
+  const retry = manager.validateAndConsume(ticket, {
+    frame: { data: rgba, width: 100, height: 200 },
+    refreshUnchanged: true,
+  });
+  assert.equal(retry.ok, false);
+  assert.equal(retry.reason, REASON.TICKET_USED);
+});
+
+test('expired ticket + refreshUnchanged + changed frame still rejects stale-coordinates', () => {
+  let clock = 0;
+  const manager = new FrameTicketManager({ now: () => clock });
+  const prev = makeRgba(100, 200, 128);
+  const next = makeRgba(100, 200, 200);
+  const ticket = manager.issue({ width: 100, height: 200, rgba: prev });
+
+  clock = TICKET_MAX_AGE_MS + 1;
+  const verdict = manager.validateAndConsume(ticket, {
+    frame: { data: next, width: 100, height: 200 },
+    refreshUnchanged: true,
+  });
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.reason, REASON.STALE_COORDINATES);
+  assert.equal(verdict.refreshed, undefined);
+  assert.ok(verdict.mad >= STALE_MAD_THRESHOLD, `mad=${verdict.mad}`);
+  const counts = manager.rejectionCounts();
+  assert.equal(counts[REASON.STALE_COORDINATES], 1);
+  assert.equal(counts[REASON.EXPIRED] ?? 0, 0);
+
+  const retry = manager.validateAndConsume(ticket, {
+    frame: { data: next, width: 100, height: 200 },
+    refreshUnchanged: true,
+  });
+  assert.equal(retry.reason, REASON.TICKET_USED);
+});
+
+test('expired ticket + refreshUnchanged cannot bypass epoch/generation/size/black-frame checks', () => {
+  const rgba = makeRgba(100, 200, 128);
+  const frame = { data: rgba, width: 100, height: 200 };
+
+  let clock = 0;
+  const mEpoch = new FrameTicketManager({ now: () => clock });
+  const tEpoch = mEpoch.issue({ width: 100, height: 200, rgba });
+  mEpoch.markManualInput({ reason: 'manual-canvas' });
+  clock = TICKET_MAX_AGE_MS + 1;
+  const vEpoch = mEpoch.validateAndConsume(tEpoch, { frame, refreshUnchanged: true });
+  assert.equal(vEpoch.ok, false);
+  assert.equal(vEpoch.reason, REASON.EPOCH_CHANGED);
+  assert.equal(mEpoch.rejectionCounts()[REASON.EXPIRED] ?? 0, 0);
+
+  clock = 0;
+  const mGen = new FrameTicketManager({ now: () => clock });
+  const tGen = mGen.issue({ width: 100, height: 200, rgba });
+  mGen.bumpGeneration();
+  clock = TICKET_MAX_AGE_MS + 1;
+  const vGen = mGen.validateAndConsume(tGen, { frame, refreshUnchanged: true });
+  assert.equal(vGen.ok, false);
+  assert.equal(vGen.reason, REASON.GENERATION_CHANGED);
+
+  clock = 0;
+  const mSize = new FrameTicketManager({ now: () => clock });
+  const tSize = mSize.issue({ width: 100, height: 200, rgba });
+  clock = TICKET_MAX_AGE_MS + 1;
+  const vSize = mSize.validateAndConsume(tSize, {
+    frame: { data: makeRgba(100, 180, 128), width: 100, height: 180 },
+    refreshUnchanged: true,
+  });
+  assert.equal(vSize.ok, false);
+  assert.equal(vSize.reason, REASON.SIZE_CHANGED);
+
+  clock = 0;
+  const mBlack = new FrameTicketManager({ now: () => clock });
+  const tBlack = mBlack.issue({ width: 100, height: 200, rgba });
+  clock = TICKET_MAX_AGE_MS + 1;
+  const vBlack = mBlack.validateAndConsume(tBlack, {
+    frame: { data: makeRgba(100, 200, 0), width: 100, height: 200 },
+    refreshUnchanged: true,
+  });
+  assert.equal(vBlack.ok, false);
+  assert.equal(vBlack.reason, REASON.BLACK_FRAME);
+});
+
+test('expired ticket + refreshUnchanged fails closed when thumbnail comparison is impossible', () => {
+  let clock = 0;
+  const manager = new FrameTicketManager({ now: () => clock });
+  const rgba = makeRgba(100, 200, 128);
+  const ticket = manager.issue({ width: 100, height: 200 }); // no snapshot pixels
+  clock = TICKET_MAX_AGE_MS + 1;
+  const verdict = manager.validateAndConsume(ticket, {
+    frame: { data: rgba, width: 100, height: 200 },
+    refreshUnchanged: true,
+  });
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.reason, REASON.STALE_COORDINATES);
+});
+
 test('MAD >= 12 rejects with stale-coordinates', () => {
   const manager = new FrameTicketManager();
   const prev = makeRgba(100, 200, 128);
