@@ -43,53 +43,57 @@
   #side button.icon:hover { background:#26303b; color:#fff; border-color:#3a4653; }
   #side button.icon:active, #side button.icon.on { background:var(--accent); color:#fff; }
   #side .sep { height:1px; margin:2px 4px; background:var(--line); flex:none; }
-  #side svg, .textbar svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; }
+  #side svg, .textbar svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; }
 
   html.app header, html.app footer { display:none; }
-  html.app main#stage { position:fixed; inset:0; padding:12px 62px 12px 12px; background:radial-gradient(120% 90% at 50% 0%, #171d25 0%, #0b0d10 62%); }
-  html.app canvas#screen { border-radius:14px; background:#000; box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 16px 40px rgba(0,0,0,.48); }
-  html.app .overlay { top:12px; left:12px; right:62px; bottom:12px; border-radius:14px; }
+  html.app main#stage { position:fixed; inset:0; padding:12px 62px var(--dock-pad, 12px) 12px; background:radial-gradient(120% 90% at 50% 0%, #151b22 0%, #0b0d10 62%); }
+  html.app canvas#screen { border-radius:14px; background:#000; box-shadow:0 0 0 1px rgba(255,255,255,.07), 0 12px 32px rgba(0,0,0,.42); }
+  html.app .overlay { top:12px; left:12px; right:62px; bottom:var(--dock-pad, 12px); border-radius:14px; }
   html.app .textbar { left:12px; right:62px; bottom:22px; width:auto; transform:none; }
   html.app .modal { top:12px; left:12px; right:62px; bottom:12px; border-radius:14px; }
   html.app .toast { left:calc((100% - 50px) / 2); }
-  html.app #side { position:absolute; right:10px; top:50%; transform:translateY(-50%); z-index:5; display:flex; flex-direction:column; align-items:center; gap:2px; width:42px; padding:6px 4px; background:linear-gradient(180deg, rgba(30,36,44,.92), rgba(17,21,26,.92)); border:1px solid rgba(255,255,255,.09); border-radius:21px; box-shadow:0 12px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.05); backdrop-filter:blur(14px); max-height:calc(100% - 24px); overflow-y:auto; scrollbar-width:none; }
-  html.app #side button.icon { width:32px; height:32px; border-radius:10px; color:#c7d2de; transition:background .15s, color .15s, border-color .15s; }
-  html.app #side button.icon:hover { background:rgba(255,255,255,.08); color:#fff; border-color:rgba(255,255,255,.06); }
-  html.app #side button.icon:active, html.app #side button.icon.on { background:var(--accent); color:#fff; }
-  html.app #side .sep { width:18px; height:1px; margin:3px 0; background:rgba(255,255,255,.09); }
+  html.app #side { position:absolute; right:10px; top:50%; transform:translateY(-50%); z-index:5; display:flex; flex-direction:column; align-items:center; gap:1px; width:40px; padding:5px 3px; background:rgba(18,22,27,.97); border:1px solid rgba(255,255,255,.08); border-radius:20px; box-shadow:0 8px 22px rgba(0,0,0,.38); max-height:calc(100% - 20px); overflow-y:auto; scrollbar-width:none; }
+  html.app #side button.icon { width:30px; height:30px; border-radius:9px; color:#b6c2ce; }
+  html.app #side button.icon:hover { background:rgba(255,255,255,.07); color:#fff; border-color:transparent; }
+  html.app #side button.icon:active, html.app #side button.icon.on { background:#2563eb; color:#fff; }
+  html.app #side .sep { width:16px; height:1px; margin:2px 0; background:rgba(255,255,255,.08); }
 
-  /* ---- AI entry button (32×32, matches sidebar icon style) ---- */
+  /* ---- AI entry button (matches capsule icon style; no continuous animation when running) ---- */
   #ai-btn { position:relative; }
-  #ai-btn .ai-dot { position:absolute; top:3px; right:3px; width:7px; height:7px; border-radius:50%; background:var(--ok); display:none; box-shadow:0 0 6px rgba(34,197,94,.8); }
-  #ai-btn.running .ai-dot { display:block; animation:aiDotPulse 1.2s ease-in-out infinite; }
-  @keyframes aiDotPulse { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.35; transform:scale(.72); } }
+  #ai-btn .ai-dot { position:absolute; top:4px; right:4px; width:6px; height:6px; border-radius:50%; background:var(--ok); display:none; }
+  #ai-btn.running .ai-dot { display:block; }
 
-  /* ---- AI bottom panel (glass style; collapsed ≈46px) ---- */
-  #ai-panel { position:absolute; left:12px; right:62px; bottom:12px; z-index:6; display:none; flex-direction:column; gap:6px; padding:8px 10px; background:rgba(20,24,29,.94); border:1px solid var(--line); border-radius:14px; backdrop-filter:blur(10px); box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  /* ---- AI panel (single flat dock above the stage padding; never covers the phone picture) ---- */
+  #ai-panel { position:absolute; left:12px; right:62px; bottom:12px; margin:0 auto; max-width:760px; z-index:6; display:none; flex-direction:column; gap:6px; padding:8px 10px; background:rgba(20,24,29,.98); border:1px solid #262d36; border-radius:12px; box-shadow:0 10px 26px rgba(0,0,0,.4); }
   #ai-panel.open { display:flex; }
-  #ai-panel .ai-row { display:flex; align-items:center; gap:8px; min-height:30px; }
-  #ai-panel input#ai-goal { flex:1; min-width:120px; background:#0f1317; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; outline:none; }
+  #ai-panel .ai-row { display:flex; align-items:center; gap:6px; min-height:30px; }
+  #ai-panel input#ai-goal { flex:1; min-width:120px; background:#0f1317; color:var(--text); border:1px solid #232a32; border-radius:7px; padding:5px 9px; font:inherit; outline:none; }
   #ai-panel input#ai-goal:focus { border-color:var(--accent); }
-  #ai-panel select.ai-mode { background:#0f1317; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; outline:none; }
-  #ai-panel #ai-provider { color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #ai-panel select.ai-mode { background:#0f1317; color:#cfd8e3; border:1px solid #232a32; border-radius:7px; padding:5px 7px; font:inherit; outline:none; }
+  #ai-panel #ai-provider { color:#9aa6b2; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-left:2px; }
   #ai-panel .ai-spacer { flex:1; }
-  #ai-panel button.ai-mini { padding:4px 9px; font-size:12px; }
-  #ai-log { display:none; flex-direction:column; gap:3px; max-height:180px; overflow-y:auto; font:12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  #ai-panel button.ai-mini { padding:4px 8px; font-size:12px; background:transparent; border-color:transparent; color:#9aa6b2; border-radius:7px; }
+  #ai-panel button.ai-mini:hover { background:#1f252d; color:#e6edf3; border-color:transparent; }
+  #ai-panel #ai-run-btn { background:#2563eb; border-color:#2563eb; color:#fff; padding:5px 14px; border-radius:7px; }
+  #ai-panel #ai-run-btn:hover { background:#1d4ed8; border-color:#1d4ed8; }
+  #ai-log { display:none; flex-direction:column; gap:2px; max-height:132px; overflow-y:auto; font:12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
   #ai-panel.expanded #ai-log { display:flex; }
   #ai-log .log-line { color:#c9d4df; white-space:pre-wrap; word-break:break-all; }
   #ai-log .log-line.log-step { color:#e6edf3; }
   #ai-log .log-line.log-warn { color:#f59e0b; }
   #ai-log .log-line.log-error { color:var(--bad); }
-  #ai-log .log-line.log-ok { color:var(--ok); }
-  #ai-error { color:var(--bad); font-size:12px; min-height:14px; white-space:pre-wrap; word-break:break-all; }
+  #ai-log .log-line.log-ok { color:#86efac; }
+  #ai-error { color:#fca5a5; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+  #ai-error:empty { display:none; }
 
-  /* ---- AI confirm bar (bottom center, 30s countdown) ---- */
-  #ai-confirm { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); z-index:7; display:none; align-items:center; gap:10px; padding:10px 14px; background:rgba(26,21,23,.96); border:1px solid rgba(239,68,68,.38); border-radius:14px; box-shadow:0 14px 36px rgba(0,0,0,.5); max-width:min(520px, calc(100% - 28px)); }
+  /* ---- AI confirm bar (single flat card, stacked above the panel and outside the picture) ---- */
+  #ai-confirm { position:absolute; left:12px; right:62px; bottom:var(--confirm-bottom, 12px); margin:0 auto; max-width:560px; z-index:7; display:none; align-items:center; gap:10px; padding:9px 12px; background:#171b20; border:1px solid rgba(239,68,68,.42); border-radius:12px; box-shadow:0 10px 26px rgba(0,0,0,.45); }
   #ai-confirm.show { display:flex; }
   #ai-confirm .confirm-summary { flex:1; font-size:12px; color:var(--text); white-space:pre-wrap; word-break:break-all; }
-  #ai-confirm .confirm-count { color:var(--bad); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
-  #ai-confirm button { padding:5px 12px; font-size:12px; }
+  #ai-confirm .confirm-count { color:#f87171; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #ai-confirm button { padding:4px 11px; font-size:12px; }
   #ai-confirm button.confirm-ok { background:rgba(34,197,94,.16); border-color:rgba(34,197,94,.45); color:#86efac; }
+  #ai-confirm button.confirm-ok:hover { background:rgba(34,197,94,.24); }
 
   /* ---- AI privacy / settings modals ---- */
   #ai-settings .form-grid { display:flex; flex-direction:column; gap:8px; }
@@ -322,7 +326,7 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const canvas = $('screen');
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
   const overlay = $('overlay');
   const isApp = document.documentElement.classList.contains('app');
 
@@ -339,6 +343,8 @@
     fps: 0,
     recvFps: 0,
     idle: true,
+    intervalMs: 0,
+    jitterMs: 0,
     error: null,
     codec: null,
     lastFrameAt: 0,
@@ -536,6 +542,8 @@
     }
   }
 
+  let prevFrameAt = 0, gapSum = 0, gapSq = 0, gapN = 0;
+
   function onVideoFrame(frame) {
     try {
       const w = frame.displayWidth || frame.codedWidth;
@@ -550,7 +558,13 @@
       state.decoded++;
       state.seq++;
       decFpsFrames++;
-      state.lastFrameAt = performance.now();
+      const now = performance.now();
+      if (prevFrameAt) {
+        const gap = now - prevFrameAt;
+        if (gap > 0 && gap < 1000) { gapSum += gap; gapSq += gap * gap; gapN++; }
+      }
+      prevFrameAt = now;
+      state.lastFrameAt = now;
       if (!state.ready) { state.ready = true; showOverlay(''); }
       if (resized) layout();
     } finally {
@@ -863,6 +877,42 @@
   });
 
   window.addEventListener('resize', layout);
+
+  // Standalone dock layout: reserve space below the picture whenever the AI panel or
+  // confirm bar is visible, so neither ever covers the phone screen.
+  function syncDock() {
+    const rootEl = document.documentElement;
+    if (!rootEl.classList.contains('app')) return;
+    const panelEl = $('ai-panel'), confirmEl = $('ai-confirm');
+    const pOpen = !!(panelEl && panelEl.classList.contains('open'));
+    const cOpen = !!(confirmEl && confirmEl.classList.contains('show'));
+    const pH = pOpen ? panelEl.offsetHeight : 0;
+    const cH = cOpen ? confirmEl.offsetHeight : 0;
+    let pad = 12;
+    if (pOpen) pad = Math.max(pad, 12 + pH + 12);
+    if (cOpen) {
+      const bottom = pOpen ? 12 + pH + 8 : 12;
+      rootEl.style.setProperty('--confirm-bottom', bottom + 'px');
+      pad = Math.max(pad, bottom + cH + 12);
+    } else {
+      rootEl.style.setProperty('--confirm-bottom', '12px');
+    }
+    rootEl.style.setProperty('--dock-pad', pad + 'px');
+    layout();
+  }
+  if (document.documentElement.classList.contains('app')) {
+    const panelEl = $('ai-panel'), confirmEl = $('ai-confirm');
+    const dockObs = new MutationObserver(syncDock);
+    if (panelEl) dockObs.observe(panelEl, { attributes: true, attributeFilter: ['class'] });
+    if (confirmEl) dockObs.observe(confirmEl, { attributes: true, attributeFilter: ['class'] });
+    if (window.ResizeObserver) {
+      const dockRo = new ResizeObserver(syncDock);
+      if (panelEl) dockRo.observe(panelEl);
+      if (confirmEl) dockRo.observe(confirmEl);
+    }
+    syncDock();
+  }
+
   setInterval(() => {
     // Decoded frames per second. A static screen yields no new frames on Android
     // (Android encodes on change) and only an idle ~20 fps cadence on iOS, so a low
@@ -870,6 +920,15 @@
     state.fps = decFpsFrames;
     state.recvFps = recvFpsFrames;
     state.idle = state.fps < 28;
+    if (gapN) {
+      const mean = gapSum / gapN;
+      state.intervalMs = Math.round(mean * 10) / 10;
+      state.jitterMs = Math.round(Math.sqrt(Math.max(0, gapSq / gapN - mean * mean)) * 10) / 10;
+    } else if (state.idle) {
+      state.intervalMs = 0;
+      state.jitterMs = 0;
+    }
+    gapSum = 0; gapSq = 0; gapN = 0;
     decFpsFrames = 0;
     recvFpsFrames = 0;
     const cfg = state.config;
