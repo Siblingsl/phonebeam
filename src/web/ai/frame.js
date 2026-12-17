@@ -109,9 +109,14 @@ export function drawRotated(ctx, source, rotation, dstW, dstH) {
   const srcH = source.height;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, dstW, dstH);
+  const swap = r === 90 || r === 270;
+  const dispW = swap ? srcH : srcW;
+  const dispH = swap ? srcW : srcH;
+  const scale = Math.min(dstW / dispW, dstH / dispH);
   ctx.save();
   ctx.translate(dstW / 2, dstH / 2);
   ctx.rotate((r * Math.PI) / 180);
+  ctx.scale(scale, scale);
   ctx.drawImage(source, -srcW / 2, -srcH / 2);
   ctx.restore();
 }
@@ -262,6 +267,32 @@ export class FrameGate {
     }
 
     return { changed: !timedOut, timedOut, frame: latest, diff, seq: latest ? latest.seq : 0 };
+  }
+
+  /**
+   * Wait until consecutive frames settle (visual transition finished) or timeout.
+   * @param {{timeoutMs?:number, pollMs?:number, minDiff?:number, stableCount?:number}} [arg]
+   * @returns {Promise<{stable:boolean, frame:object|null, diff:number}>}
+   */
+  async waitForStable({ timeoutMs = 1200, pollMs = 100, minDiff = 0.6, stableCount = 2 } = {}) {
+    const deadline = this._now() + timeoutMs;
+    let prev = await this._capture({ maxEdge: 1024, quality: 0.72, gray: true });
+    let stable = 0;
+    let diff = 0;
+    while (this._now() < deadline) {
+      await sleep(Math.min(pollMs, Math.max(0, deadline - this._now())));
+      const cur = await this._capture({ maxEdge: 1024, quality: 0.72, gray: true });
+      if (prev && cur && prev.gray && cur.gray) diff = meanAbsDiff(prev.gray, cur.gray);
+      else diff = 0;
+      prev = cur;
+      if (diff < minDiff) {
+        stable += 1;
+        if (stable >= stableCount) return { stable: true, frame: cur, diff };
+      } else {
+        stable = 0;
+      }
+    }
+    return { stable: false, frame: prev, diff };
   }
 
   /** Clear the baseline state. */
