@@ -202,6 +202,9 @@
         this._aiModule = await import(SERVER_ORIGIN + '/ai.js');
       }
       const host = this._makeHost();
+      if (config && typeof config.onConfirm === 'function') {
+        host.requestConfirm = (summary, cmd, ctx) => config.onConfirm(summary, cmd, ctx);
+      }
       return this._aiModule.createPhoneBeamAI(host, config);
     }
 
@@ -437,7 +440,7 @@
           try {
             const res = await fetch(SERVER_ORIGIN + '/ui-tree');
             if (res.status === 204 || !res.ok) return null;
-            return await res.json();
+            return await res.text();
           } catch (_) { return null; }
         },
       };
