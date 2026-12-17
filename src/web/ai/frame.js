@@ -1,8 +1,7 @@
 /**
  * PhoneBeam AI — frame math, rotation helpers, grayscale diff and FrameGate.
  *
- * Pure math here is DOM-free at import time; drawRotated only touches the
- * supplied canvas context when invoked by the host.
+ * Pure math here is DOM-free at import time.
  * Baseline: docs/AI_CONTROL_DEVELOPMENT.md §5.8; shared contract §2.4.
  */
 
@@ -92,33 +91,6 @@ export function snapshotPointToNorm(px, py, snapW, snapH) {
     x: Math.min(1, Math.max(0, x)),
     y: Math.min(1, Math.max(0, y)),
   };
-}
-
-/**
- * DOM helper: draw `source` rotated onto the display-oriented destination.
- * Fills a black background, centers and rotates around the destination center.
- * @param {CanvasRenderingContext2D} ctx
- * @param {{width:number, height:number}} source
- * @param {number} rotation
- * @param {number} dstW
- * @param {number} dstH
- */
-export function drawRotated(ctx, source, rotation, dstW, dstH) {
-  const r = normRotation(rotation);
-  const srcW = source.width;
-  const srcH = source.height;
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, dstW, dstH);
-  const swap = r === 90 || r === 270;
-  const dispW = swap ? srcH : srcW;
-  const dispH = swap ? srcW : srcH;
-  const scale = Math.min(dstW / dispW, dstH / dispH);
-  ctx.save();
-  ctx.translate(dstW / 2, dstH / 2);
-  ctx.rotate((r * Math.PI) / 180);
-  ctx.scale(scale, scale);
-  ctx.drawImage(source, -srcW / 2, -srcH / 2);
-  ctx.restore();
 }
 
 /**
