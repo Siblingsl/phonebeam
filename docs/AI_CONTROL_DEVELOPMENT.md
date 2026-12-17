@@ -1025,7 +1025,7 @@ iOS 适配发现并修复的问题：
 ## 15. 下一阶段增强开发需求（借鉴 apple-hid-agent）
 
 > 加入日期：2026-12-17  
-> 状态：**已实现（2026-12-17）**。P0-A/P0-B/P1-A/P1-B/P2-A/P2-B/P2-C 已集成并通过 Rust/Node/E2E/Android 真机 mock 回归，P2 默认关闭；P2-D 仅调研，见 `docs/IOS_VOICE_ROUTE_EVALUATION.md`。iPhone 本轮 USB 未连接，iOS 真机第 15 节回归未执行（第一轮 iOS 真机回归仍有效）；验收明细见 §17。  
+> 状态：**已实现（2026-12-17）**。P0-A/P0-B/P1-A/P1-B/P2-A/P2-B/P2-C 已集成并通过 Rust/Node/E2E/Android 真机 mock 回归，P2 默认关闭；P2-D 仅调研，见 `docs/IOS_VOICE_ROUTE_EVALUATION.md`。2026-12-17 补测：iPhone 真机第 15 节回归 **16/16** 通过（真实 iPhone 13 / iOS 27.0 真实画面与控制 + 确定性 mock planner/vision，覆盖独立版、内嵌版、视觉定位、票据/MAD/稳定帧、pinch unsupported 不发送）；Android 慢模型网关（每次响应 3500ms）独立版+内嵌版 **7/7** 通过；慢模型过期票据安全刷新已实现并覆盖单测（见 §15.1、§17.6）。  
 > 目标：将 apple-hid-agent 中经过真机验证的**画面一致性、重复/循环保护、稳定帧等待、手势与输入约束、调试记忆能力**落到 PhoneBeam，进一步降低旧坐标误点、AI 绕圈和复杂页面操作失败率。
 
 ### 15.1 P0-A：画面票据 + 控制代次 + 新鲜度 + 变化检测
@@ -1050,13 +1050,14 @@ interface FrameTicket {
 
 1. 每次 `snapshot()` 生成新的 `frameId` 和 `seq`，记录当前 `controlEpoch`、`frameGeneration`、尺寸、`capturedAt`。
 2. AI 动作（`tap` / `long_press` / `swipe` / `type` / `find_tap` 解析出的点击）发送前必须消费一个票据，票据**单次使用**；无论成功、拒绝还是超时都不得复用。
-3. 消费前独立校验：
-   - 票据年龄 ≤ **3000ms**；
+3. 消费前独立校验（安全优先：先校验代次/尺寸/黑帧/画面变化，再判断年龄；年龄超限不得遮蔽其他失败）：
    - `controlEpoch` 与当前一致；
    - `frameGeneration`、宽高与当前一致；
-   - 存在当前最新画面帧；
+   - 存在当前最新画面帧（动作执行前强制重新抓取的新帧；抓帧失败按 `no-frame` 拒绝，不复用旧绑定帧）；
+   - 画面黑帧（最大像素 < 8）或尺寸异常直接拒绝；
    - 当前画面与票据画面做**忽略顶部 5% 状态栏区域**的灰度缩略图（建议 64×140 或等比例 96px 长边）对比：`MAD ≥ 12` 时判定画面已变化，拒绝旧坐标，记为 `stale-coordinates`；
-   - 画面黑帧（最大像素 < 8）或尺寸异常直接拒绝。
+   - 票据年龄 ≤ **3000ms**。
+   - **慢模型过期刷新（3000ms 安全扩展）**：仅当新抓帧已通过上面的 `controlEpoch`、`frameGeneration`、尺寸、黑帧与缩略图 MAD 全部校验，且 `MAD < 12` 证明画面**未变**时，年龄超限不再直接拒绝：消费旧票，并立即基于该新帧签发、在动作发送前**单次消费**一张新票后执行原动作；步骤记录 `ticketRefreshed: true`，不记 `expired-ticket`。任一安全校验失败仍按 `epoch-changed` / `generation-changed` / `size-changed` / `black-frame` / `stale-coordinates` 拒绝（**画面已变绝不点击**）；旧票已消费不可重放；无快照像素无法证明画面未变时 fail closed 为 `stale-coordinates`；其他未启用刷新的调用方（默认 `refreshUnchanged: false`）超龄仍记 `expired-ticket`。
 4. 以下事件必须轮换 `controlEpoch` 并作废所有未消费票据、待执行命令：
    - 用户点击“停止” / 双击 Esc；
    - 会话结束、断开、重连；
@@ -1064,7 +1065,7 @@ interface FrameTicket {
    - 用户手动操作 canvas（点击、滑动、滚轮、键盘、文本输入）时作废当前 AI 票据，避免人机同时操作冲突。
 5. **结果不明不重放**：控制动作已发出但响应丢失、画面无法确认或命令被中断时，不自动重发该动作；下一轮必须重新取帧、重新规划。
 6. `frameGeneration` 递增规则：WS `config`/`size`/`rotation` 更新、解码器重建、会话重连、页面重新加载。
-7. 状态信息（`phoneBeamAI.metrics` / 日志）记录拒绝原因：`expired-ticket`、`epoch-changed`、`generation-changed`、`size-changed`、`stale-coordinates`、`black-frame`。
+7. 状态信息（`phoneBeamAI.metrics` / 日志）记录拒绝原因：`expired-ticket`、`epoch-changed`、`generation-changed`、`size-changed`、`stale-coordinates`、`black-frame`；成功刷新的动作步骤带 `ticketRefreshed: true`。
 
 **涉及模块**：`src/web/ai/frame.js`、`src/web/ai/engine.js`、`src/web/index.html`、`src/web/embed.js`、`src/web/ai/telemetry.js`（必要时 `src/web/ai/providers.js` 的 `find_tap` 路径）。
 
@@ -1261,7 +1262,7 @@ interface FrameTicket {
 
 - [x] 原有 Rust/Node/E2E/真机多步回归全绿；AI 运行时投屏 FPS 降幅 ≤3%，体积/性能/UI 约束不回归（详见 §17）。
 - [x] Android 真机完成：旧坐标拒绝、手动接管失效、Repeat/LoopGuard、find 翻页、pinch、文本限制、稳定帧等待。
-- [ ] iPhone 真机完成：无 UI 树下的稳定帧/票据/视觉定位回归；`pinch` 不支持时明确返回 unsupported。**（本轮 iPhone USB 未枚举到设备，未执行；代码路径与 iOS `pinch unsupported` 单测已覆盖，第一轮 iOS 真机回归保留）**
+- [x] iPhone 真机完成：无 UI 树下的稳定帧/票据/视觉定位回归；`pinch` 不支持时明确返回 unsupported。**（2026-12-17 补测：`v15-ios-test` 16/16，真实 iPhone 13 / iOS 27.0 解锁态、真实画面与 HID 控制；覆盖独立版 happy/确认取消/确认接受/双 Esc 停止/手动接管、内嵌版 createAI、视觉 find_tap、MAD 旧坐标拒绝、>3000ms 慢模型同画面刷新、pinch-unsupported 零发送，详 §17.6）**
 - [x] 所有新增默认关闭功能在关闭时零开销、零文件写入；更新本文档与验收记录，提交并触发 npm 发布验证。
 ## 16. 2026-12-17 体积 / 性能 / UI 优化验收记录
 
@@ -1342,7 +1343,7 @@ interface FrameTicket {
 
 ### 17.1 实现摘要
 
-- **P0-A 画面票据/控制代次/新鲜度**：新增 `src/web/ai/ticket.js`（`FrameTicketManager`、8 种固定拒绝原因、3000ms 年龄、MAD≥12、黑帧最大像素<8、忽略顶部 5%、单次消费）；`engine.js` 在快照抓帧时记录 `{at, epoch, generation}`，每个动作发送前使用独立动作票据并重新抓帧做票据校验（`stale-coordinates`/`expired-ticket`/`epoch-changed`/`generation-changed`/`size-changed`/`black-frame`/`ticket-used`/`no-frame`）；`index.html`/`embed.js` 在手动 canvas 点击/滑动/滚轮/键盘/文本操作触发 `markManualInput()`，`config/size/rotation/WS 重连` 触发 epoch/generation 轮换。
+- **P0-A 画面票据/控制代次/新鲜度**：新增 `src/web/ai/ticket.js`（`FrameTicketManager`、8 种固定拒绝原因、3000ms 年龄、MAD≥12、黑帧最大像素<8、忽略顶部 5%、单次消费）；`engine.js` 在快照抓帧时记录 `{at, epoch, generation}`，每个动作发送前使用独立动作票据并强制抓取新帧做票据校验（`stale-coordinates`/`expired-ticket`/`epoch-changed`/`generation-changed`/`size-changed`/`black-frame`/`ticket-used`/`no-frame`）；慢模型保护：仅当新帧通过 epoch/generation/size/black/MAD 全部校验且 MAD<12 时，过期票据消费旧票并即时刷新+单次消费一张新票执行（`ticketRefreshed:true`），画面变化仍 `stale-coordinates` 拒绝且不点击；`index.html`/`embed.js` 在手动 canvas 点击/滑动/滚轮/键盘/文本操作触发 `markManualInput()`，`config/size/rotation/WS 重连` 触发 epoch/generation 轮换。
 - **P0-B RepeatGuard/LoopGuard**：新增 `src/web/ai/guards.js`（坐标容差 0.035 / 滑动 0.05、A→B→A→B 且页面指纹未变才判循环、`maxBlocks:2` 上限后结束任务并反馈明确纠正文案）；重复/循环拦截记为 `repeat-guard`/`loop-guard`，不计入 `noChange`。
 - **P1-A 稳定帧等待**：新增 `src/web/ai/settle.js`（`waitSettled`：新帧 + 变化判断 + 320ms 静默窗 + 约 1500ms 上限，返回 `settled/timeout/no-change/black-frame/size-changed/generation-changed`）；动作后不重放旧命令，超时返回最新帧交给下一轮。
 - **P1-B 命令与 find 翻页**：`commands.js`/`safety.js` 增加 `pinch CX CY R1 R2 [MS]`（默认 360ms，clamp 100..2000）、`type` 上限 128 UTF-16 code units 且拒绝 `\r/\n/\t/C0/\x7f`、vertical swipe/scroll clamp ±0.245 与时长公式（`preciseScroll:false` 可关闭）；新增 `src/web/ai/find.js`（当前页优先，最多 `findMaxScrolls` 次滚动，底部/重访提前停止，滚动前票据校验）；Android `pinch` 双 pointer 轨迹，iOS 明确返回 `pinch unsupported on iOS: CoreDevice HID is single-contact`；`config/health` 增加 `gestures` 能力列表；`engine.js` 对被底边裁切（y>0.96）的 Android UI 命中先再滚一屏，避免点在导航条上。
@@ -1356,12 +1357,14 @@ interface FrameTicket {
 | 套件 | 结果 |
 |---|---|
 | `cargo test --release` | **44 passed, 0 failed** |
-| `npm test` | **252 passed, 0 failed**（含新增 ticket 21、guards 18、settle 13、find/commands/safety 57、annotate/memory/debug 16、engine-v15 18 等） |
+| `npm test` | **260 passed, 0 failed**（含 ticket 25、guards 18、settle 13、find/commands/safety 57、annotate/memory/debug 16、engine-v15 22 等；含新增慢模型票据刷新/拒绝用例） |
 | 浏览器 API E2E | **29/29** |
 | 内嵌版 E2E | **14/14** |
 | 独立版 E2E | **19/19** |
 | Android mock 真机多步（`real-device-test`） | **7/7** |
 | Android 第 15 节真机脚本（`v15-android-test`，真实页面/真实帧） | **7/7** |
+| iPhone 第 15 节真机脚本（`v15-ios-test`，真实 iPhone 13 画面/HID + mock planner/vision） | **16/16** |
+| Android slow-gateway 真机多步（3500ms/响应，独立版+内嵌版） | **7/7** |
 
 Android 第 15 节真机脚本覆盖并全部 PASS：
 
@@ -1377,8 +1380,8 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 
 - **Android FPS（最终构建，`fps-precise` 10s × 10 samples）**：空闲 avg **59.70**（sd 0.67，min 58.7 max 60.9，interval 16.9ms，jitter 5.4ms）；AI 运行 avg **59.78**（sd 0.37，min 59.0 max 60.3，interval 16.6ms，jitter 4.6ms，aiStarts=3）。AI 相对空闲变化约 **+0.13%（无下降）**，满足 ≤3% 预算。
 - **UI**：`v15-final` 1440×960 截图矩形检查通过：canvas (510,12,370,784)、AI panel (315,863,760,85)、confirm (415,808,560,47)、侧胶囊 (1390,215,40,531)，`overlapPanel=false`、`overlapConfirm=false`；`?embed=1` 仍为纯画面无控制栏/面板/确认条。
-- **体积（最终本地 release）**：`target/release/phonebeam.exe` **3,254,272 B**；前端 dist 合计 **150,586 B**（index.html 40,396 B、embed.js 12,964 B、AI JS 16 模块 **97,226 B**，AI JS 合并 gzip **33,025 B**）；AI JS 源码 16 文件 **212,876 B**。
-- **预算未达标（如实记录）**：AI JS 未压缩 dist **97,226 B > 40 KiB**；gzip 合并流 33,025 B < 40 KiB。相比第一轮 9 模块 58,161 B 增加了 7 个新模块（ticket/guards/settle/find/annotate/memory/debug-artifacts）与 stage-15 提示词/校验文案；如必须满足未压缩 40 KiB，需要另行评审合并 bundle/裁剪提示词或调整预算口径。
+- **体积（慢模型刷新补测后最终本地 release）**：`target/release/phonebeam.exe` **3,258,368 B**；前端 dist 合计 **151,034 B**（index.html 40,396 B、embed.js 12,964 B、AI JS 16 模块 **97,674 B**，AI JS 合并 gzip **33,168 B**）；AI JS 源码 16 文件 **215,331 B**。
+- **预算未达标（如实记录）**：AI JS 未压缩 dist **97,674 B > 40 KiB**；gzip 合并流 33,168 B < 40 KiB。相比第一轮 9 模块 58,161 B 增加了 7 个新模块（ticket/guards/settle/find/annotate/memory/debug-artifacts）与 stage-15 提示词/校验文案及慢模型刷新逻辑；如必须满足未压缩 40 KiB，需要另行评审合并 bundle/裁剪提示词或调整预算口径。
 
 ### 17.4 默认关闭与隐私
 
@@ -1387,6 +1390,31 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 
 ### 17.5 未执行项与已知限制
 
-1. **iPhone 第 15 节真机回归未执行**：本轮系统 PnP 未枚举到 `VID_05AC` 设备，启动 iOS 服务返回 `error: no iOS device found on USB`；第一轮 iOS 真机回归（独立版 4/4、内嵌版 5/5、FPS 55.94）保留有效。iOS 代码路径（单联系人 `pinch` 明确 unsupported、`gestures` 能力列表缺 pinch、无 UI 树视觉定位路径）已由 Rust/Node/engine 单测覆盖，但未做本轮真机复测。
-2. **Android 真实模型 slow-gateway 冒烟未全绿**：使用第一轮同款 `workbuddy-ai/hy4flash-free` 网关跑 `real-ai-standalone happy` 得 4/7：首轮 `find_tap` 成功进入显示页，但后续 `key back` 多次在模型响应耗时 >3000ms 后按 §15.1 规则被 `expired-ticket` 拒绝，任务以 `no_change` 结束。该结果不是 mock/E2E 失败，而是 3s 票据年龄预算与慢模型延迟的直接冲突；真实模型测试未通过，需产品决定是否调整慢模型下的票据策略（本期严格保留文档规定的 3000ms）。
+1. **iPhone 第 15 节真机回归已补测（确定性 planner/vision，非真实模型）**：2026-12-17 补测确认 USB 枚举 `VID_05AC&PID_12A8`、iPhone 13 / iOS 27.0 解锁亮屏并 streaming；`v15-ios-test` 在真实 iPhone 画面与真实 HID 控制上 **16/16** 通过（独立版 happy/确认取消/确认接受/双 Esc 停止/手动接管、内嵌版 `createAI`、视觉 find_tap、MAD 旧坐标拒绝、>3000ms 同画面刷新、`pinch-unsupported` 零发送）。限制：该脚本使用确定性 mock planner/vision（外部真实网关当前上游不可用，见下条），并非真实多模态模型推理；真机仅竖屏 1170×2532，横屏未测。第一轮 iOS 真实模型真机回归（独立版 4/4、内嵌版 5/5、FPS 55.94）仍保留有效。
+2. **Android 真实模型回归本轮受外部网关上游限制阻塞**：本机 Magpie 网关 `127.0.0.1:3425` 已恢复并可列出模型，但本轮探测所有可用模型均无法完成多模态推理——`workbuddy-ai/*` 返回 HTTP 403「account restricted / request illegal」，`opencode-zen-free/deepseek-v4.1-flash-free` 返回 HTTP 429 免费额度已用尽，`zcode/*` 返回 HTTP 429 余额不足，`autoclaw/*` 返回 HTTP 402 积分不足；实跑 `real-ai-standalone happy` 得 3/7（`Planner request failed: HTTP 403 Forbidden`，0 动作），`real-ai-embed` 得 3/8（同样 HTTP 403，0 动作）。因此**真实模型独立版/内嵌版多步本轮未能在真实网关上通过**，不是代码或真机失败，需上游恢复账号/额度后再复跑。慢模型修复本身已在真机以 3500ms/响应 slow-gateway 复现（mock planner 但真实 Android 设备/真实页面/真实 UI 树）：独立版+内嵌版 **7/7** 通过，>3000ms 的 `key back` 等动作在画面未变时刷新一次票据后发送（`ticketRefreshed:true`、`expired-ticket` 计数 0）；画面变化仍 `stale-coordinates` 拒绝；取消不发送任何动作（详 §17.6）。
 3. **P2-D**：仅输出独立评估文档，不添加 ESP32/AirPlay/蓝牙依赖；本期不立项，见 `docs/IOS_VOICE_ROUTE_EVALUATION.md`。
+
+### 17.6 2026-12-17 补测：iPhone 第 15 节 + 慢模型票据刷新
+
+**iPhone 真机第 15 节（`v15-ios-test`，真实 iPhone 13 / iOS 27.0，解码 1170×2532，`gestures:["tap","swipe","long_press"]`）**：初始页面截图为锁屏/通知中心，执行上滑与 `key home` 后恢复桌面解锁态；随后进入设置首页执行。结果 **16/16 PASS**：
+
+1. USB/流状态：`/health` 与 bridge `getState()` 均为 `platform:ios`、`streaming`、`hasFrame:true`；能力列表为 `tap/swipe/long_press`，**不含 pinch**。
+2. planner prompt 不包含 `pinch CX CY R1 R2` 命令语法，并声明 `pinch is not supported on this device`。
+3. `pinch 0.5 0.5 0.4 0.2` 被拒绝为 `pinch-unsupported`，步骤 `sent:false`，真实 WS 发送数 **0**。
+4. 慢模型（planner 延迟 3200ms > 3000ms）画面未变：旧票过期后刷新并发送 `key back` 一次，步骤 `ticketRefreshed:true`，`expired-ticket` 计数 0。
+5. planner 延迟 900ms 期间按 HOME 切屏：动作执行前新帧 MAD 判定变化，旧坐标 `stale-coordinates` 拒绝，0 点击发送。
+6. 确认条等待期间真实 canvas 点击：epoch 轮换，随后确认的 `type "测试"` 被 `epoch-changed` 拒绝，不发送文本。
+7. 确认取消：`type` 停在确认条，取消后 0 发送，任务结束；确认接受：`type "测试"` 发送一次并完成。
+8. 双 Esc 慢规划中止：状态 `stopped`，0 动作发送。
+9. 视觉定位多步 happy：`find_tap "蓝牙"` 经 mock grounding 命中 `(0.25, 0.57)` → 真实 HID 点击进入子页（`changed:true`）→ `key back`（`changed:true`）→ `done`。
+10. 内嵌版 `<phone-beam>.createAI()`：host `<phone-beam>` streaming + `createAI` 可用；同样执行 `find_tap "蓝牙"` + `key back` 多步到 `done`（视觉 grounding 命中，0 deny）。
+
+> 说明：本脚本用确定性 mock planner/vision 驱动，以便在外部真实网关不可用时仍覆盖真实 iPhone 画面、HID 控制、票据/MAD/稳定帧与 UI/内嵌 API 路径；所有动作坐标、画面比较与设备状态变化均为真机实测。
+
+**Android 慢模型 slow-gateway 真机（planner 每次响应 3500ms > 3000ms；真实 Android ONEPLUS A6000 页面/UI 树）**：结果 **7/7 PASS**：
+
+1. 独立版多步 goal：`find_tap "显示"` → 进入 SubSettings（`changed:true`）→ `key back` → 回到 SettingsHomepage → `done`；确认条自动接受，无 deny。
+2. 独立版 `key back` 在等待 3500ms 后旧票过期，执行前抓新帧 MAD<12，刷新一次并实际发送（`ticketRefreshed:true`），`expired-ticket` 计数 0；`find_tap` 因定位阶段已抓取新帧使用新鲜票据发送，同样不记过期。
+3. 独立版确认取消：慢响应后确认条出现，取消后 0 动作发送，任务以 `confirm-rejected` 结束。
+4. 内嵌版 `createAI()`：同样慢响应多步 `find_tap "显示"` + `key back` → `done`，`onConfirm` 成功调用（1 次），`key back` `ticketRefreshed:true`，无 deny、无 expired-ticket。
+5. 真实网关复跑尝试（`real-ai-standalone happy`、`real-ai-embed`）：均因上游 HTTP 403 在首轮 planner 请求失败（0 动作，详见 §17.5 第 2 条），未计为通过。
