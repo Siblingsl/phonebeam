@@ -318,6 +318,21 @@ test('locateFromUiTree ordinal words pick the nth matching candidate', () => {
   assert.equal(last.label, 'Bluetooth');
 });
 
+test('locateFromUiTree prefers a visible text title over a larger card with same content-desc', () => {
+  const xml = [
+    '<hierarchy rotation="0">',
+    '<node index="0" text="" content-desc="" class="android.widget.FrameLayout" clickable="false" enabled="true" password="false" bounds="[0,0][1080,2280]">',
+    '<node index="0" text="" content-desc="显示" class="com.google.android.material.card.MaterialCardView" clickable="false" enabled="true" password="false" bounds="[47,495][1033,660]"/>',
+    '<node index="1" text="显示" content-desc="" class="android.widget.TextView" resource-id="android:id/title" clickable="false" enabled="true" password="false" bounds="[168,1117][258,1178]"/>',
+    '</node>',
+    '</hierarchy>',
+  ].join('');
+  const hit = locateFromUiTree(xml, '显示', { image: { width: 756, height: 1600 } });
+  assert.ok(hit);
+  assert.ok(Math.abs(hit.x - 213 / 1080) < 1e-6, 'x should be the text title center, not the card center');
+  assert.ok(Math.abs(hit.y - 1147.5 / 2280) < 1e-6, 'y should be the text title center, not the card center');
+});
+
 test('locateFromUiTree returns null below the 0.5 threshold', () => {
   const miss = locateFromUiTree(UI_XML, '没有这个按钮', { image: IMAGE });
   assert.equal(miss, null);
