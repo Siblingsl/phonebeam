@@ -75,6 +75,10 @@ pub const ACTION_MOVE: u8 = 2;
 /// A finger that is not the mouse (`POINTER_ID_GENERIC_FINGER`): the
 /// server injects it as a touchscreen event.
 pub const POINTER_ID_GENERIC_FINGER: i64 = -2;
+/// First finger of a two-pointer pinch/zoom gesture.
+pub const POINTER_ID_PINCH_A: i64 = 0;
+/// Second finger of a two-pointer pinch/zoom gesture.
+pub const POINTER_ID_PINCH_B: i64 = 1;
 
 /// The server refuses longer injected text (`INJECT_TEXT_MAX_LENGTH`).
 pub const TEXT_MAX_BYTES: usize = 300;
