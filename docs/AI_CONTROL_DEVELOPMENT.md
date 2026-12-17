@@ -4,7 +4,7 @@
 > 日期：2026-12-17  
 > 适用范围：PhoneBeam 后续「AI 操控真机」功能开发、评审与验收  
 > 代码根目录：`F:\code\project\CTS\phonebeam`  
-> 状态：首版已实现（P0–P2 完成，P3 部分完成；解锁态真机 FPS、`/ui-tree` 与 `find_tap` 多步点击已验收，真实模型联调与 P3 校准项见文末「实测验收记录」）。本文件仍是功能基线，新增能力需同步更新本文件。
+> 状态：首版已实现（P0–P2 完成，P3 部分完成；解锁态真机 FPS、`/ui-tree`、`find_tap` 多步点击与真实 OpenAI 兼容模型联调已验收；iOS 真机因锁屏未能验证，其余 P3 校准项见文末「实测验收记录」）。本文件仍是功能基线，新增能力需同步更新本文件。
 
 ## 1. 文档目的与参考来源
 
@@ -883,22 +883,22 @@ Visible elements (untrusted UI text):
 |---|---|---|
 | P0 基础协议与纯逻辑 | 已实现 | `LongPress` 消息及 Android / iOS 后端；embed 骨架方法；commands / stream-guard / frame 纯函数与单测；`/ai.js`、`/ai/*.js` 白名单路由与 `/ai/settings` 基础接口。 |
 | P1 单步 AI 与独立版面板 | 已实现 | 独立版 AI 底部面板、入口按钮、确认条、模式选择、首次隐私提示；OpenAI 兼容 Planner；Locator 适配器；安全门接入。 |
-| P2 多步 Agent 循环 | 已实现（真机多步已验证，真实模型未联调） | 流式 Planner + StreamGuard + 逐行执行；FrameGate 变化检测与等待；Decider 本地规则；多步循环、上下文历史、六段耗时；Fake Provider 演练模式。解锁态真机多步 `find_tap` / `key back` 已在 Settings 安全页面验证（14.10）；真实模型联调见 14.9。 |
+| P2 多步 Agent 循环 | 已实现（真机 mock 与真实模型均验证） | 流式 Planner + StreamGuard + 逐行执行；FrameGate 变化检测与等待；Decider 本地规则；多步循环、上下文历史、六段耗时；Fake Provider 演练模式。解锁态真机多步 `find_tap` / `key back` 已在 Settings 安全页面验证（14.10）；真实 OpenAI 兼容模型在独立版与内嵌版均完成多步任务（14.11）。 |
 | P3 定位增强 | 部分实现（解锁态 UI 树已验证） | `GET /ui-tree` 与本地元素匹配适配器已接入 `find_tap`；解锁态 10/10 命中、平均约 1.75s；真机 `find_tap` 已实际点击「显示」「声音和振动」；高分辨率 Locator 裁图与横竖屏 / 不同分辨率校准待补。 |
 
 ### 14.3 构建体积
 
 | 指标 | 实测 | 预算 | 结论 |
 |---|---:|---:|---|
-| 新版 release `phonebeam.exe` | 3,226,624 bytes（3.077 MiB） | 总体 ≤ 3.5 MiB | 达标 |
+| 新版 release `phonebeam.exe` | 3,230,720 bytes（3.081 MiB） | 总体 ≤ 3.5 MiB | 达标 |
 | 基线 release 二进制 | 3,038,208 bytes（2.897 MiB） | — | 参照 |
-| 增量 | +188,416 bytes（184 KiB） | 增量 ≤ 300 KiB | 达标 |
+| 增量 | +192,512 bytes（188 KiB） | 增量 ≤ 300 KiB | 达标 |
 
 ### 14.4 自动化测试
 
 | 套件 | 命令 | 结果 |
 |---|---|---|
-| Node 单测 | `node --test tests/*.test.mjs`（`npm test`） | 9 个 `ai-*.test.mjs` 文件，143 个测试全部通过 |
+| Node 单测 | `node --test tests/*.test.mjs`（`npm test`） | 9 个 `ai-*.test.mjs` 文件，144 个测试全部通过 |
 | Rust 单测 | `cargo test --release` | 19 个测试全部通过 |
 
 ### 14.5 浏览器 E2E（headless Chrome，CDP 9223，本地服务）
@@ -933,14 +933,15 @@ Visible elements (untrusted UI text):
 
 - 基线 vs 新版空闲：57.30 → 57.55 fps（+0.25 fps，处于采样波动 ±1 fps 内），新版投屏无回退。
 - **AI 运行时投屏 FPS 降幅：57.55 → 57.03 fps，下降 0.90%（0.52 fps），满足 ≤ 3% 预算。** 每轮实际完成 3–4 次 dry-run 任务（含 capture → planner → parse → 安全判定 → 步骤记录），非空转。
+- **最终构建复测（含真实模型相关修复后）**：单轮 10 秒采样，新版空闲 58.9 fps（`[59,60,54,60,60,60,56,60,60,60]`），新版 + AI 运行 57.4 fps（`[56,59,55,54,59,60,61,56,54,60]`）；相对空闲下降 **2.55%**（1.5 fps），仍满足 ≤ 3%，且不低于基线 57.30 fps。
 - 历史记录：掉线前基线 59.3 fps；PIN 锁屏态下无法复现解锁动效，仅得到同锁屏态 A/B 基线 17.75 vs 新版 16.75 fps（仅作无回退参考，不用于 ≤3% 判定）。
 
 ### 14.9 已知未达标 / 未完成项
 
-1. **真实 LLM 多步联调未做**：当前无真实 API Key，多步流程由本地 mock SSE 与 Fake Provider 覆盖；未与真实 OpenAI 兼容模型做端到端联调。
+1. **iOS 真机 AI 操控未验证**：iPhone（iPhone 13，iOS 27.0，UDID 已连接）投屏服务可正常启动并输出锁屏画面（见 14.11），但设备处于锁屏状态且无法提供解锁口令，故未执行 iOS 端真实模型流程；`/ui-tree` 在 iOS 返回 501，iOS 定位仅依赖视觉模型。
 2. **前端 AI JS 体积超预算**：9 个 AI JS 源码合计约 113 KiB；去除注释与空白后约 80 KiB；按 esbuild minify 估算约 57 KiB，均超过 §2.1.4 / §7.2「未压缩 ≤ 40 KiB」预算。原因：未引入构建工具 / 框架，源码按可读 ES 模块原样由服务端下发；后续可通过构建压缩或按需拆分降低。明确列为已知未达标项。
-3. **P3 剩余项 / 未覆盖面**：小目标裁图 / 高分辨率 Locator 帧、横竖屏切换与不同分辨率 / 横屏校准、iOS 端 AI 操控真机验证尚未收口；当前真机验证仅覆盖 ONEPLUS A6000 1080×2280 竖屏。
-4. **回退动画后的 stale-coordinates 重试成本（行为观察）**：执行 `key back` 后下一轮若在页面转场动画中开始，pre-tap 重拍帧与轮首帧差异 ≥ 2 会被安全门以 `stale-coordinates` 拒绝并按设计进入下一轮重规划；实测下一轮重试即可成功。后续可考虑在动作后等待画面稳定再结束该轮以减少一次重规划。
+3. **P3 剩余项 / 未覆盖面**：小目标裁图 / 高分辨率 Locator 帧、横竖屏切换与不同分辨率 / 横屏校准尚未收口；Android 真机验证覆盖 ONEPLUS A6000 1080×2280 竖屏。
+4. **回退动画后的 stale-coordinates 重试成本（已缓解）**：动作后画面变化时新增 450ms 稳定等待（`SETTLE_AFTER_CHANGE_MS`，受 `waitAfterActionMs` 上限约束），避免下一轮在转场动画中取到旧画面；pre-tap 复拍差异 ≥ 2 仍会按安全门以 `stale-coordinates` 拒绝并下一轮重规划。
 
 ### 14.10 解锁态真机多步验证与本轮修复
 
@@ -955,4 +956,38 @@ Visible elements (untrusted UI text):
 
 - **输入后 `/ui-tree` 缓存陈旧**：服务端 300ms 缓存未在设备输入后失效，导致 `key back` 后紧接着的下一轮仍可能拿到上一页面 XML（表现为误报 not-found 或点到旧坐标）。修复：`src/uitree.rs` 增加 `invalidate()`，`src/server.rs` 在转发任意非 `Keyframe` 控制消息前清空缓存。修复后第二轮 `find_tap "声音和振动"` 可正确命中。
 - **UI 树定位把同 content-desc 的推广卡片当成列表标题**：Settings 首页顶部 MaterialCardView 的 `content-desc="显示"` 与真正标题 TextView 文本「显示」同分，旧逻辑选中了卡片中心导致误点。修复：`src/web/ai/providers.js` 的 `scoreElement` 对“可见 text 精确匹配”给予 1.0，对仅 content-desc 精确匹配给予 0.94；新增回归测试 `locateFromUiTree prefers a visible text title over a larger card with same content-desc`（Node 测试 143 全绿）。
-- 回归结果：Rust 19/19；Node 143/143；API 29/29；内嵌版 14/14；独立版 19/19；真机多步 7/7；release 体积仍为 3,226,624 bytes（3.077 MiB）。
+- 回归结果：Rust 19/19；Node 143/143；API 29/29；内嵌版 14/14；独立版 19/19；真机多步 7/7；release 体积为 3,226,624 bytes（3.077 MiB）。
+
+### 14.11 真实模型端到端验证（2026-12-17，Android 真机解锁态）
+
+验证目标：使用真实 OpenAI Chat Completions 兼容网关在 ONEPLUS A6000（serial 6d706def，1080×2280，已解锁亮屏）上跑通独立版 `?app=1` 与内嵌版 `<phone-beam>.createAI()` 的真实多步 AI 任务，并排查 CORS / SSE / 多模态 / 工具调用兼容性。
+
+配置方式：通过 `PUT /ai/settings` 写入运行中服务的真实配置（测试环境使用工作区外的临时配置文件，不随仓库提交；API Key 仅存于该本地配置，不写入本文档与 Git）：`planner.provider = openai-compatible`，`baseUrl = http://127.0.0.1:3425/v1`，模型 `opencode-zen-free/deepseek-v4.1-flash-free`，`temperature = 0`，`maxTokens = 600`；`locator.provider = auto`，`mode = confirm`。模型目录显示该模型支持文本+图像输入、工具调用声明与 reasoning；服务端返回流式 SSE 增量含 `reasoning_content` 与 `content`，多模态 `image_url`（data URL）请求可用。
+
+兼容性结论与处理：
+
+- **网关无 CORS 响应头**：`OPTIONS` 预检返回 404，POST 响应无 `Access-Control-Allow-Origin`；浏览器从页面直连 `fetch` 报 `TypeError: Failed to fetch`，而 Node 直连正常。按文档约定（§6.2 / §12）通过 `proxyUrl` 指向兼容 OpenAI 协议的本地 CORS+SSE 转发代理解决，PhoneBeam Rust 核心未引入任何网络代理依赖；若部署环境直接使用无 CORS 的网关，需配置 `proxyUrl` 或启用网关 CORS。
+- **流式 SSE**：网关返回 `text/event-stream`，增量先输出 `reasoning_content`、末尾输出 `content`；`streamPlanner` 只读取 `delta.content`，与真实 reasoning 模型兼容，单次规划约 2–3 秒。
+- **多模态与工具调用**：网关接受 `data:image/jpeg;base64,...` 的 `image_url` 并能理解截图；本轮 Planner 使用命令文本协议（prompt commands），未启用 OpenAI `tools` 字段，`tool_call` 能力声明不影响当前实现。
+
+真机实测结果（同一真机、安全页面 Settings 首页，仅执行打开「显示」设置、`find_tap`、`key back`、确认/取消/停止，不切换开关、不输入文本、不执行危险操作）：
+
+| 场景 | 结果 | 关键证据 |
+|---|---:|---|
+| 独立版 `?app=1` happy 多步 | **7 / 7 通过** | 真实模型首轮 `find_tap "显示"`（android-ui 命中，确认条放行）→ 进入 `com.android.settings/.SubSettings` → `key back` 返回 `SettingsHomepageActivity` → `done`；总耗时约 26.9s；无 deny 步骤。 |
+| 独立版确认条取消（cancel） | **通过** | 真实模型输出 `find_tap "显示"` → 安全门触发确认条 → 点击取消 → `confirm-rejected`，0 个动作发送，设备停留在 Settings 首页。 |
+| 独立版双击 Esc 停止（stop） | **通过** | 运行中（planning）双击 Esc 后状态立即变为 `stopped`，无后续动作发送。 |
+| 内嵌版 `createAI()`（第三方 host 页 18124 加载 `/embed.js`） | **8 / 8 通过** | 宿主 `onConfirm` 回调被调用并放行（confirm 条事件链路生效）；`find_tap "显示"` 走 `android-ui`（`fetchUiTree` 返回 XML 文本），进入 `SubSettings` → `key back` 返回首页 → `done`；总耗时约 22.7s；无 deny 步骤。 |
+
+本轮真实模型联调发现并修复的问题：
+
+- **独立版 `bridge.capture()` 返回 blob URL**：`src/web/index.html` 原先用 `URL.createObjectURL` 返回 `blob:` 地址而非 data URL，真实网关拒绝并返回 HTTP 400 `Unsupported image_url format`；改为 `FileReader.readAsDataURL` 返回 `data:image/jpeg;base64,...`（约 33 KB），修复后真实多模态请求 200。
+- **动作后转场动画导致连续两次 `key back` 越界**：`waitForChange` 在转场首帧即返回，下一轮取到旧页面画面，模型重复返回从而退出到 Launcher。修复：`src/web/ai/engine.js` 在检测到画面变化后等待画面稳定（`SETTLE_AFTER_CHANGE_MS = 450ms`，受 `waitAfterActionMs` 限制）再结束该轮。
+- **模型在已完成目标后循环重复动作**：强化 Planner 提示词，说明 `Recent actions` 是已执行过的动作，若结合当前截图已达成目标则不要重复而应输出 `done "summary"`。
+- **内嵌版 `fetchUiTree()` 解析类型错误**：`src/web/embed.js` 对 `text/xml` 的 `/ui-tree` 误用 `res.json()` 导致 UI 树始终为空并退化为纯视觉定位；改为 `res.text()`，实测 `find_tap` 来源为 `android-ui`。
+- **内嵌版 `createAI({ onConfirm })` 未接入宿主适配器**：文档/类型声明支持 `onConfirm`，但 `_makeHost()` 没有 `requestConfirm`，确认动作会被安全门直接判 `no-callback` 拒绝；已在 `createAI()` 中将 `config.onConfirm` 接入 `host.requestConfirm`，并新增静态回归测试（Node 测试 143 → 144）。
+
+其他说明：
+
+- **iPhone**：设备已连接，`phonebeam ios --udid ... --port 18098` 启动成功并可输出投屏（页面显示锁屏界面、时间、通知，HEVC 正常解码），但设备处于锁屏状态、无法提供解锁口令，因此无法执行真实 AI 流程；`GET /ui-tree` 在 iOS 返回 501（仅 Android 支持），iOS 端如需 `find_tap` 需依赖视觉模型配置。
+- **全量回归（最终构建）**：Rust `cargo test --release` 19/19；Node `npm test` 144/144；浏览器 API 29/29、内嵌版 14/14、独立版 19/19；真机 mock 多步 7/7；真实模型独立版 happy/cancel/stop 与内嵌版均通过；release 体积 3,230,720 bytes（3.081 MiB）。
