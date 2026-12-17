@@ -74,11 +74,18 @@ test('denies repeated identical taps on a static screen (4th repeat)', () => {
   assert.equal(other.verdict, 'allow');
 });
 
-test('multiline type requires confirmation', () => {
-  const r = evaluateSafety(typeCmd('line1\nline2'), baseCtx);
-  assert.equal(r.verdict, 'confirm');
-  assert.equal(r.reason, 'multiline-type');
-  assert.equal(r.requiresConfirm, true);
+test('§15.4.4: type with newline / control character is denied outright', () => {
+  const nl = evaluateSafety(typeCmd('line1\nline2'), baseCtx);
+  assert.equal(nl.verdict, 'deny');
+  assert.equal(nl.reason, 'control-character');
+
+  const tab = evaluateSafety(typeCmd('a\tb'), baseCtx);
+  assert.equal(tab.verdict, 'deny');
+  assert.equal(tab.reason, 'control-character');
+
+  const long = evaluateSafety(typeCmd('x'.repeat(129)), baseCtx);
+  assert.equal(long.verdict, 'deny');
+  assert.equal(long.reason, 'invalid-text');
 });
 
 test('type followed by enter requires confirmation', () => {
@@ -135,7 +142,12 @@ test('decider risk score / error escalate to confirm', () => {
 });
 
 test('dry-run downgrades pending confirm to allow but keeps requiresConfirm; denies stay deny', () => {
-  const r = evaluateSafety(typeCmd('a\nb'), { ...baseCtx, mode: 'dry-run' });
+  // Risk-word target triggers a pending confirm; dry-run downgrades it to allow.
+  const r = evaluateSafety(typeCmd('plain text'), {
+    ...baseCtx,
+    mode: 'dry-run',
+    target: { label: 'Delete message' },
+  });
   assert.equal(r.verdict, 'allow');
   assert.equal(r.reason, 'dry-run');
   assert.equal(r.requiresConfirm, true);
@@ -145,7 +157,7 @@ test('dry-run downgrades pending confirm to allow but keeps requiresConfirm; den
 });
 
 test('confirm with no host handler is denied', () => {
-  const r = evaluateSafety(typeCmd('a\nb'), { ...baseCtx, hasConfirmHandler: false });
+  const r = evaluateSafety(typeCmd('plain text'), { ...baseCtx, hasConfirmHandler: false });
   assert.equal(r.verdict, 'deny');
   assert.equal(r.reason, 'no-confirm-handler');
   assert.equal(r.requiresConfirm, true);
@@ -157,6 +169,17 @@ test('invalid commands are denied before rule evaluation', () => {
   assert.equal(evaluateSafety({ type: 'key', name: 'power' }, baseCtx).verdict, 'deny');
   assert.equal(evaluateSafety({ type: 'unknown' }, baseCtx).verdict, 'deny');
   assert.equal(evaluateSafety(null, baseCtx).verdict, 'deny');
+  // §15.4.3: pinch coordinates out of range are rejected.
+  assert.equal(
+    evaluateSafety({ type: 'pinch', cx: 1.5, cy: 0.5, r1: 0.3, r2: 0.6, duration_ms: 360 }, baseCtx).verdict,
+    'deny',
+  );
+});
+
+test('§15.4.3: a well-formed pinch is a recognized action command', () => {
+  const pinch = { type: 'pinch', cx: 0.5, cy: 0.5, r1: 0.3, r2: 0.6, duration_ms: 360 };
+  const r = evaluateSafety(pinch, baseCtx);
+  assert.equal(r.verdict, 'allow');
 });
 
 test('matchRiskWord: Chinese substring, English word boundary, case-insensitive', () => {
