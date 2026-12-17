@@ -48,6 +48,14 @@ test('base embed.js issues no AI network request', () => {
   assert.doesNotMatch(embedSrc, /['"]\/ai\/settings['"]/);
 });
 
+test('host adapter fetches /ui-tree as XML text and wires config.onConfirm', () => {
+  assert.match(embedSrc, /fetch\(SERVER_ORIGIN \+ '\/ui-tree'\)/);
+  assert.match(embedSrc, /return await res\.text\(\)/);
+  assert.doesNotMatch(embedSrc, /return await res\.json\(\)/);
+  assert.match(embedSrc, /typeof config\.onConfirm === 'function'/);
+  assert.match(embedSrc, /host\.requestConfirm = /);
+});
+
 test('snapshot enforces display-orientation JPEG rules', () => {
   assert.match(embedSrc, /'image\/jpeg'/);
   assert.match(embedSrc, /maxEdge\s*=\s*clamp\(Math\.round\(opts\.maxEdge \?\? 1024\)/);
