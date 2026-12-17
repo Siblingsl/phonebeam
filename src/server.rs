@@ -565,6 +565,11 @@ async fn ws_client(mut io: WsIo, mut wr: OwnedWriteHalf, hub: Arc<Hub>) {
                         let _ = out_tx.send(Outgoing::Text(r#"{"type":"pong"}"#.into()));
                     }
                     Ok(msg) => {
+                        // Any device input makes the cached UI hierarchy stale; clear it before
+                        // forwarding so the next planning turn re-dumps the post-action screen.
+                        if !matches!(msg, ControlMsg::Keyframe) {
+                            uitree::invalidate().await;
+                        }
                         let _ = reader_hub.input_tx.send(msg);
                     }
                     Err(e) => {
