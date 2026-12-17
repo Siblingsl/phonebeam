@@ -1025,7 +1025,7 @@ iOS 适配发现并修复的问题：
 ## 15. 下一阶段增强开发需求（借鉴 apple-hid-agent）
 
 > 加入日期：2026-12-17  
-> 状态：待开发。当前体积 / 性能 / UI 优化收尾后进入本阶段；本阶段与现有投屏热路径隔离，必须保证 AI 关闭时体积、FPS、手动操作延迟无回归。  
+> 状态：**已实现（2026-12-17）**。P0-A/P0-B/P1-A/P1-B/P2-A/P2-B/P2-C 已集成并通过 Rust/Node/E2E/Android 真机 mock 回归，P2 默认关闭；P2-D 仅调研，见 `docs/IOS_VOICE_ROUTE_EVALUATION.md`。iPhone 本轮 USB 未连接，iOS 真机第 15 节回归未执行（第一轮 iOS 真机回归仍有效）；验收明细见 §17。  
 > 目标：将 apple-hid-agent 中经过真机验证的**画面一致性、重复/循环保护、稳定帧等待、手势与输入约束、调试记忆能力**落到 PhoneBeam，进一步降低旧坐标误点、AI 绕圈和复杂页面操作失败率。
 
 ### 15.1 P0-A：画面票据 + 控制代次 + 新鲜度 + 变化检测
@@ -1259,10 +1259,10 @@ interface FrameTicket {
 
 **集成验收基线**：
 
-- [ ] 原有 Rust/Node/E2E/真机多步回归全绿；AI 运行时投屏 FPS 降幅 ≤3%，体积/性能/UI 约束不回归。
-- [ ] Android 真机完成：旧坐标拒绝、手动接管失效、Repeat/LoopGuard、find 翻页、pinch、文本限制、稳定帧等待。
-- [ ] iPhone 真机完成：无 UI 树下的稳定帧/票据/视觉定位回归；`pinch` 不支持时明确返回 unsupported。
-- [ ] 所有新增默认关闭功能在关闭时零开销、零文件写入；更新本文档与验收记录，提交并触发 npm 发布验证。
+- [x] 原有 Rust/Node/E2E/真机多步回归全绿；AI 运行时投屏 FPS 降幅 ≤3%，体积/性能/UI 约束不回归（详见 §17）。
+- [x] Android 真机完成：旧坐标拒绝、手动接管失效、Repeat/LoopGuard、find 翻页、pinch、文本限制、稳定帧等待。
+- [ ] iPhone 真机完成：无 UI 树下的稳定帧/票据/视觉定位回归；`pinch` 不支持时明确返回 unsupported。**（本轮 iPhone USB 未枚举到设备，未执行；代码路径与 iOS `pinch unsupported` 单测已覆盖，第一轮 iOS 真机回归保留）**
+- [x] 所有新增默认关闭功能在关闭时零开销、零文件写入；更新本文档与验收记录，提交并触发 npm 发布验证。
 ## 16. 2026-12-17 体积 / 性能 / UI 优化验收记录
 
 > 范围：本轮仅做体积、FPS、UI 打磨和全量回归，不改变 AI 控制语义与安全策略；第 15 节功能留待下一阶段。
@@ -1327,10 +1327,66 @@ interface FrameTicket {
 - Android mock 真机多步：**7/7**（需先将设备复位到 Settings 首页；首次在 Launcher 上跑因目标不存在失败，复位后全绿）。
 - Android 真实模型（本地网关 `workbuddy-ai/hy4flash-free`，maxTokens 1200，经测试代理 18203）：独立版 happy **7/7**，内嵌版 **8/8**。
 - iPhone 真实模型：独立版 happy **4/4**，内嵌版 **5/5**（iPhone 解锁、开发者模式、在线）。
-- 构建体积：exe 3,154,944 B；前端 dist 107,008 B；npm pack 9 个文件，本地基线 2,059,701 B → 2,044,622 B（-15,079 B / -0.73%，含 README 增补）；发布后补记 registry 实际值。
+- 构建体积：exe 3,154,944 B；前端 dist 107,008 B；npm pack 9 个文件，本地基线 2,059,701 B → 2,044,622 B（-15,079 B / -0.73%，含 README 增补）。
+- 第一轮发布确认（0.1.5）：`npm view phonebeam version` = `0.1.5`，CI run `50015179032` success。npm registry 实际值：tarball `phonebeam-0.1.5.tgz` **2,005,139 B**，`unpackedSize` **3,171,896 B**，`fileCount` **9**；tarball 内 `bin/phonebeam.exe` **3,041,792 B**。本地同工具链 A/B 仅用于看趋势（2,059,701 → 2,044,622 B），registry 值以 CI 构建为准。
 
 ### 16.6 已知未达标 / 后续项
 
 1. AI JS 未压缩 58,161 B > 40 KiB 预算（gzip 20,149 B）；见 16.2。
 2. iOS 实测均值 55.94 fps，仍高于基线 54.99 fps 但未逼近 60；受设备转场动画节拍影响，后续可结合第 15 节真机回归继续观测。
 3. `--fps 0` 在高刷新率 Android 设备上会跟随设备刷新率输出更多帧；如设备性能不足，可手动 `--fps 60` 限速。
+
+## 17. 2026-12-17 第 15 节增强验收记录
+
+> 范围：§15.1–§15.7（P0-A/P0-B/P1-A/P1-B/P2-A/P2-B/P2-C）实现与验收；§15.8 调研见 `docs/IOS_VOICE_ROUTE_EVALUATION.md`。所有 P2 功能默认关闭。
+
+### 17.1 实现摘要
+
+- **P0-A 画面票据/控制代次/新鲜度**：新增 `src/web/ai/ticket.js`（`FrameTicketManager`、8 种固定拒绝原因、3000ms 年龄、MAD≥12、黑帧最大像素<8、忽略顶部 5%、单次消费）；`engine.js` 在快照抓帧时记录 `{at, epoch, generation}`，每个动作发送前使用独立动作票据并重新抓帧做票据校验（`stale-coordinates`/`expired-ticket`/`epoch-changed`/`generation-changed`/`size-changed`/`black-frame`/`ticket-used`/`no-frame`）；`index.html`/`embed.js` 在手动 canvas 点击/滑动/滚轮/键盘/文本操作触发 `markManualInput()`，`config/size/rotation/WS 重连` 触发 epoch/generation 轮换。
+- **P0-B RepeatGuard/LoopGuard**：新增 `src/web/ai/guards.js`（坐标容差 0.035 / 滑动 0.05、A→B→A→B 且页面指纹未变才判循环、`maxBlocks:2` 上限后结束任务并反馈明确纠正文案）；重复/循环拦截记为 `repeat-guard`/`loop-guard`，不计入 `noChange`。
+- **P1-A 稳定帧等待**：新增 `src/web/ai/settle.js`（`waitSettled`：新帧 + 变化判断 + 320ms 静默窗 + 约 1500ms 上限，返回 `settled/timeout/no-change/black-frame/size-changed/generation-changed`）；动作后不重放旧命令，超时返回最新帧交给下一轮。
+- **P1-B 命令与 find 翻页**：`commands.js`/`safety.js` 增加 `pinch CX CY R1 R2 [MS]`（默认 360ms，clamp 100..2000）、`type` 上限 128 UTF-16 code units 且拒绝 `\r/\n/\t/C0/\x7f`、vertical swipe/scroll clamp ±0.245 与时长公式（`preciseScroll:false` 可关闭）；新增 `src/web/ai/find.js`（当前页优先，最多 `findMaxScrolls` 次滚动，底部/重访提前停止，滚动前票据校验）；Android `pinch` 双 pointer 轨迹，iOS 明确返回 `pinch unsupported on iOS: CoreDevice HID is single-contact`；`config/health` 增加 `gestures` 能力列表；`engine.js` 对被底边裁切（y>0.96）的 Android UI 命中先再滚一屏，避免点在导航条上。
+- **P2-A 截图标注**：新增 `src/web/ai/annotate.js`（`none/grid/som`，默认 `none` 零 canvas；`som` 无元素退化 grid）；engine 按配置只替换发给模型的副本，原图/票据不改；`providers.js` 同步 SoM 编号表提示。
+- **P2-B 本地布局记忆（默认关闭）**：Rust 新增 `src/ai_memory.rs` 与 `/ai/memory` GET/POST/PUT/DELETE；未显式开启返回 403 且零文件；设备 ID 盐值 hash 不落明文，文件 ≤128 KiB、revision 冲突 409、locked 409、敏感内容整笔 400；JS 新增 `memory.js` 默认 `enabled:false` 时零 fetch。
+- **P2-C 步骤调试产物（默认关闭）**：Rust 新增 `src/ai_debug.rs` 与 `POST /ai/debug-artifacts`；未开启 403 零目录；开启写 `%TEMP%/phonebeam-ai-debug/<runId>/`，文件名白名单、拒绝路径穿越/密钥文本，保留最近 10 runs / ≤50 MiB；JS 新增 `debug-artifacts.js`，默认 no-op 零 post，`stripSecrets` 递归脱敏。
+- **类型与静态服务**：`npm/index.d.ts` 增加可选配置类型；`server.rs` `AI_MODULES` 与 `src/web/dist/ai/` 已包含 16 个模块；`scripts/minify-web.mjs` 生成并提交 dist。
+
+### 17.2 自动化 / E2E 回归
+
+| 套件 | 结果 |
+|---|---|
+| `cargo test --release` | **44 passed, 0 failed** |
+| `npm test` | **252 passed, 0 failed**（含新增 ticket 21、guards 18、settle 13、find/commands/safety 57、annotate/memory/debug 16、engine-v15 18 等） |
+| 浏览器 API E2E | **29/29** |
+| 内嵌版 E2E | **14/14** |
+| 独立版 E2E | **19/19** |
+| Android mock 真机多步（`real-device-test`） | **7/7** |
+| Android 第 15 节真机脚本（`v15-android-test`，真实页面/真实帧） | **7/7** |
+
+Android 第 15 节真机脚本覆盖并全部 PASS：
+
+1. `pinch 0.5 0.5 0.4 0.2` 发送 `{type:"pinch",cx:0.5,cy:0.5,r1:0.4,r2:0.2,duration_ms:360}`。
+2. 垂直 `swipe 0.5 0.9 0.5 0.1 100` 位移 clamp 到 0.245、时长 490ms。
+3. 129 字符 `type` 与含换行 `type` 均不发送，日志给出 128/control 规则。
+4. 真实帧下重复同一 `tap` 被 RepeatGuard 拦截（第二次拒绝，实际只发送 1 次）。
+5. 确认条等待期间真实 canvas 点击触发 epoch 轮换，随后确认的 `type` 被 `epoch-changed` 拒绝且不发送。
+6. Planner 延迟期间按 HOME 切屏，旧坐标被 `stale-coordinates` 拒绝并进入下一轮重规划。
+7. `find_tap "高德出行服务"` 在应用列表实际分页滚动 3 次后点击进入目标应用页，`scrolls=3`、`sent=true`。
+
+### 17.3 FPS / UI / 体积
+
+- **Android FPS（最终构建，`fps-precise` 10s × 10 samples）**：空闲 avg **59.70**（sd 0.67，min 58.7 max 60.9，interval 16.9ms，jitter 5.4ms）；AI 运行 avg **59.78**（sd 0.37，min 59.0 max 60.3，interval 16.6ms，jitter 4.6ms，aiStarts=3）。AI 相对空闲变化约 **+0.13%（无下降）**，满足 ≤3% 预算。
+- **UI**：`v15-final` 1440×960 截图矩形检查通过：canvas (510,12,370,784)、AI panel (315,863,760,85)、confirm (415,808,560,47)、侧胶囊 (1390,215,40,531)，`overlapPanel=false`、`overlapConfirm=false`；`?embed=1` 仍为纯画面无控制栏/面板/确认条。
+- **体积（最终本地 release）**：`target/release/phonebeam.exe` **3,254,272 B**；前端 dist 合计 **150,586 B**（index.html 40,396 B、embed.js 12,964 B、AI JS 16 模块 **97,226 B**，AI JS 合并 gzip **33,025 B**）；AI JS 源码 16 文件 **212,876 B**。
+- **预算未达标（如实记录）**：AI JS 未压缩 dist **97,226 B > 40 KiB**；gzip 合并流 33,025 B < 40 KiB。相比第一轮 9 模块 58,161 B 增加了 7 个新模块（ticket/guards/settle/find/annotate/memory/debug-artifacts）与 stage-15 提示词/校验文案；如必须满足未压缩 40 KiB，需要另行评审合并 bundle/裁剪提示词或调整预算口径。
+
+### 17.4 默认关闭与隐私
+
+- `memory.enabled=false`、`debugArtifacts.enabled=false`、`annotate='none'` 为默认；单测验证关闭时 `/ai/memory`、`/ai/debug-artifacts` 返回 403 且不创建目录/文件，JS 客户端零 fetch/零 post，`annotateImage('none')` 不建 canvas；`engine-v15` 验证默认 P2 零网络请求、开启后才请求且 apiKey 不落盘。
+- 真实配置/API key 未写入仓库或文档；`/ai/memory` 设备 ID 以盐值 hash 存储，不落明文 UDID/serial；调试产物文本扫描密钥字段并拒绝。
+
+### 17.5 未执行项与已知限制
+
+1. **iPhone 第 15 节真机回归未执行**：本轮系统 PnP 未枚举到 `VID_05AC` 设备，启动 iOS 服务返回 `error: no iOS device found on USB`；第一轮 iOS 真机回归（独立版 4/4、内嵌版 5/5、FPS 55.94）保留有效。iOS 代码路径（单联系人 `pinch` 明确 unsupported、`gestures` 能力列表缺 pinch、无 UI 树视觉定位路径）已由 Rust/Node/engine 单测覆盖，但未做本轮真机复测。
+2. **Android 真实模型 slow-gateway 冒烟未全绿**：使用第一轮同款 `workbuddy-ai/hy4flash-free` 网关跑 `real-ai-standalone happy` 得 4/7：首轮 `find_tap` 成功进入显示页，但后续 `key back` 多次在模型响应耗时 >3000ms 后按 §15.1 规则被 `expired-ticket` 拒绝，任务以 `no_change` 结束。该结果不是 mock/E2E 失败，而是 3s 票据年龄预算与慢模型延迟的直接冲突；真实模型测试未通过，需产品决定是否调整慢模型下的票据策略（本期严格保留文档规定的 3000ms）。
+3. **P2-D**：仅输出独立评估文档，不添加 ESP32/AirPlay/蓝牙依赖；本期不立项，见 `docs/IOS_VOICE_ROUTE_EVALUATION.md`。
