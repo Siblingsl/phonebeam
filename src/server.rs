@@ -5,10 +5,13 @@
 //! - `GET /health`   JSON counters — used by `phonebeam probe` and for diagnostics
 //! - `GET /ws`       video stream (config JSON + binary frames) and JSON control commands
 
+use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use base64::Engine as _;
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
@@ -16,11 +19,41 @@ use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 
 use crate::session::{ControlMsg, Hub, StreamItem, VideoConfig, FRAME_TAG};
 
+#[path = "ai_config.rs"]
+mod ai_config;
+#[path = "uitree.rs"]
+mod uitree;
+
 const INDEX_HTML: &str = include_str!("web/index.html");
 const EMBED_JS: &str = include_str!("web/embed.js");
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_CLIENT_FRAME: u64 = 1 << 20;
+
+/// Whitelisted AI ES modules served from `/ai/<name>.js`.
+const AI_MODULES: &[(&str, &str)] = &[
+    ("entry.js", include_str!("web/ai/entry.js")),
+    ("commands.js", include_str!("web/ai/commands.js")),
+    ("stream-guard.js", include_str!("web/ai/stream-guard.js")),
+    ("frame.js", include_str!("web/ai/frame.js")),
+    ("providers.js", include_str!("web/ai/providers.js")),
+    ("safety.js", include_str!("web/ai/safety.js")),
+    ("telemetry.js", include_str!("web/ai/telemetry.js")),
+    ("engine.js", include_str!("web/ai/engine.js")),
+    ("ui.js", include_str!("web/ai/ui.js")),
+];
+
+/// Look up a whitelisted AI module body by file name; non-whitelisted names (including `..`
+/// traversal or other suffixes) return `None`.
+fn ai_module_body(name: &str) -> Option<&'static str> {
+    AI_MODULES.iter().find(|(n, _)| *n == name).map(|(_, b)| *b)
+}
+
+/// Same-origin check: an explicit `Origin` must match `http://<Host>`.
+fn same_origin(origin: &str, host: &str) -> bool {
+    let expected = format!("http://{host}");
+    origin.trim_end_matches('/') == expected
+}
 
 /// Accepts connections until `shutdown` fires.
 pub async fn serve(listener: tokio::net::TcpListener, hub: Arc<Hub>, mut shutdown: oneshot::Receiver<()>) {
@@ -65,20 +98,55 @@ async fn handle_conn(stream: TcpStream, hub: Arc<Hub>) {
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("/");
     let path = target.split('?').next().unwrap_or("/");
-    if method != "GET" {
-        let _ = respond(&mut wr, "405 Method Not Allowed", "text/plain", b"method not allowed", "").await;
-        return;
-    }
+    let mut headers: HashMap<String, &str> = HashMap::new();
     let mut ws_key: Option<&str> = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("sec-websocket-key") {
-                ws_key = Some(v.trim());
+            let k = k.trim();
+            let v = v.trim();
+            headers.insert(k.to_ascii_lowercase(), v);
+            if k.eq_ignore_ascii_case("sec-websocket-key") {
+                ws_key = Some(v);
             }
         }
     }
-    match path {
-        "/" | "/index.html" => {
+
+    match (method, path) {
+        ("GET", "/ai.js") => {
+            let _ = respond(
+                &mut wr,
+                "200 OK",
+                "text/javascript; charset=utf-8",
+                b"export * from './ai/entry.js';\n",
+                "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n",
+            )
+            .await;
+        }
+        ("GET", p) if p.starts_with("/ai/") && p.ends_with(".js") => {
+            let name = &p[4..];
+            match ai_module_body(name) {
+                Some(body) => {
+                    let _ = respond(
+                        &mut wr,
+                        "200 OK",
+                        "text/javascript; charset=utf-8",
+                        body.as_bytes(),
+                        "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n",
+                    )
+                    .await;
+                }
+                None => {
+                    let _ = respond(&mut wr, "404 Not Found", "text/plain", b"not found", "").await;
+                }
+            }
+        }
+        ("GET" | "PUT", "/ai/settings") => {
+            handle_settings(&mut wr, method, &headers, &rest, &mut rd).await;
+        }
+        ("GET", "/ui-tree") => {
+            handle_ui_tree(&mut wr, &hub).await;
+        }
+        ("GET", "/" | "/index.html") => {
             let _ = respond(
                 &mut wr,
                 "200 OK",
@@ -88,7 +156,7 @@ async fn handle_conn(stream: TcpStream, hub: Arc<Hub>) {
             )
             .await;
         }
-        "/embed.js" => {
+        ("GET", "/embed.js") => {
             let _ = respond(
                 &mut wr,
                 "200 OK",
@@ -98,11 +166,11 @@ async fn handle_conn(stream: TcpStream, hub: Arc<Hub>) {
             )
             .await;
         }
-        "/health" => {
+        ("GET", "/health") => {
             let body = hub.health().to_string();
             let _ = respond(&mut wr, "200 OK", "application/json", body.as_bytes(), "Cache-Control: no-store\r\n").await;
         }
-        "/ws" => match ws_key {
+        ("GET", "/ws") => match ws_key {
             Some(key) => {
                 let accept = base64::engine::general_purpose::STANDARD.encode(sha1(format!("{key}{WS_GUID}").as_bytes()));
                 let resp = format!(
@@ -117,7 +185,159 @@ async fn handle_conn(stream: TcpStream, hub: Arc<Hub>) {
             }
         },
         _ => {
-            let _ = respond(&mut wr, "404 Not Found", "text/plain", b"not found", "").await;
+            let status = if method != "GET" { "405 Method Not Allowed" } else { "404 Not Found" };
+            let body: &[u8] = if method != "GET" { b"method not allowed" } else { b"not found" };
+            let _ = respond(&mut wr, status, "text/plain", body, "").await;
+        }
+    }
+}
+
+/// Reads exactly `content_length` bytes from the request (leftover head bytes first, then the
+/// socket stream).
+async fn read_body(
+    rd: &mut OwnedReadHalf,
+    rest: &[u8],
+    content_length: usize,
+) -> std::io::Result<Vec<u8>> {
+    let mut body = Vec::with_capacity(content_length);
+    body.extend_from_slice(rest);
+    while body.len() < content_length {
+        let mut tmp = vec![0u8; content_length - body.len()];
+        let n = rd.read(&mut tmp).await?;
+        if n == 0 {
+            return Err(std::io::Error::new(ErrorKind::UnexpectedEof, "body truncated"));
+        }
+        body.extend_from_slice(&tmp[..n]);
+    }
+    Ok(body)
+}
+
+/// `GET`/`PUT /ai/settings`: same-origin only, schema-validated, secrets never logged.
+async fn handle_settings(
+    wr: &mut OwnedWriteHalf,
+    method: &str,
+    headers: &HashMap<String, &str>,
+    rest: &[u8],
+    rd: &mut OwnedReadHalf,
+) {
+    let host = headers.get("host").copied().unwrap_or("");
+    if let Some(origin) = headers.get("origin") {
+        if !same_origin(origin, host) {
+            let _ = respond(wr, "403 Forbidden", "text/plain", b"cross-site request forbidden", "").await;
+            return;
+        }
+    }
+    if headers.get("sec-fetch-site").copied() == Some("cross-site") {
+        let _ = respond(wr, "403 Forbidden", "text/plain", b"cross-site request forbidden", "").await;
+        return;
+    }
+
+    match method {
+        "GET" => match ai_config::read_config() {
+            Ok(cfg) => {
+                let _ = respond(
+                    wr,
+                    "200 OK",
+                    "application/json",
+                    cfg.to_string().as_bytes(),
+                    "Cache-Control: no-store\r\n",
+                )
+                .await;
+            }
+            Err(_) => {
+                let _ = respond(wr, "500 Internal Server Error", "text/plain", b"config unavailable", "").await;
+            }
+        },
+        "PUT" => {
+            let len = headers
+                .get("content-length")
+                .and_then(|v| v.parse::<usize>().ok());
+            let Some(len) = len else {
+                let _ = respond(wr, "400 Bad Request", "text/plain", b"missing content-length", "").await;
+                return;
+            };
+            if len > ai_config::MAX_CONFIG_BODY {
+                // Drain a bounded amount of the unread body first: replying and closing while the
+                // client is still writing makes the kernel send RST, and the client may never see
+                // the 413. After draining, the FIN lets it read the response cleanly.
+                let mut left = len.saturating_sub(rest.len()).min(1_048_576);
+                let mut buf = [0u8; 8192];
+                while left > 0 {
+                    let want = left.min(buf.len());
+                    match tokio::time::timeout(std::time::Duration::from_secs(2), rd.read(&mut buf[..want])).await {
+                        Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                        Ok(Ok(n)) => left -= n,
+                    }
+                }
+                let _ = respond(wr, "413 Payload Too Large", "text/plain", b"config body too large", "").await;
+                return;
+            }
+            let body = match read_body(rd, rest, len).await {
+                Ok(b) => b,
+                Err(_) => {
+                    let _ = respond(wr, "400 Bad Request", "text/plain", b"truncated body", "").await;
+                    return;
+                }
+            };
+            let value: Value = match serde_json::from_slice(&body) {
+                Ok(v) => v,
+                Err(_) => {
+                    let _ = respond(wr, "400 Bad Request", "text/plain", b"invalid JSON", "").await;
+                    return;
+                }
+            };
+            let normalized = match ai_config::validate_and_normalize(&value) {
+                Ok(v) => v,
+                Err(_) => {
+                    let _ = respond(wr, "400 Bad Request", "text/plain", b"invalid settings", "").await;
+                    return;
+                }
+            };
+            if ai_config::save_config(&normalized).is_err() {
+                let _ = respond(wr, "500 Internal Server Error", "text/plain", b"cannot save config", "").await;
+                return;
+            }
+            let _ = respond(
+                wr,
+                "200 OK",
+                "application/json",
+                normalized.to_string().as_bytes(),
+                "Cache-Control: no-store\r\n",
+            )
+            .await;
+        }
+        _ => {
+            let _ = respond(wr, "405 Method Not Allowed", "text/plain", b"method not allowed", "").await;
+        }
+    }
+}
+
+/// `GET /ui-tree`: Android only; failed/empty/over-size/timeout results map to 204.
+async fn handle_ui_tree(wr: &mut OwnedWriteHalf, hub: &Arc<Hub>) {
+    if hub.platform != "android" {
+        let _ = respond(wr, "501 Not Implemented", "text/plain", b"ui tree is Android only", "").await;
+        return;
+    }
+    match uitree::fetch(&hub.device_id).await {
+        Some(xml) => {
+            let _ = respond(
+                wr,
+                "200 OK",
+                "text/xml; charset=utf-8",
+                xml.as_bytes(),
+                "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n",
+            )
+            .await;
+        }
+        None => {
+            let _ = respond(
+                wr,
+                "204 No Content",
+                "text/plain",
+                b"",
+                "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n",
+            )
+            .await;
         }
     }
 }
@@ -465,5 +685,34 @@ mod tests {
         let key = "dGhlIHNhbXBsZSBub25jZQ==";
         let accept = base64::engine::general_purpose::STANDARD.encode(sha1(format!("{key}{WS_GUID}").as_bytes()));
         assert_eq!(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    }
+
+    #[test]
+    fn ai_module_whitelist() {
+        for name in [
+            "entry.js",
+            "commands.js",
+            "stream-guard.js",
+            "frame.js",
+            "providers.js",
+            "safety.js",
+            "telemetry.js",
+            "engine.js",
+            "ui.js",
+        ] {
+            assert!(ai_module_body(name).is_some(), "{name} should be whitelisted");
+        }
+        // Path traversal, unknown modules, and non-.js suffixes are rejected.
+        for bad in ["../entry.js", "..%2fentry.js", "entry.js.map", "admin.js", ""] {
+            assert!(ai_module_body(bad).is_none(), "{bad} must not be served");
+        }
+    }
+
+    #[test]
+    fn same_origin_check() {
+        assert!(same_origin("http://127.0.0.1:8080", "127.0.0.1:8080"));
+        assert!(same_origin("http://127.0.0.1:8080/", "127.0.0.1:8080"));
+        assert!(!same_origin("http://evil.example", "127.0.0.1:8080"));
+        assert!(!same_origin("https://127.0.0.1:8080", "127.0.0.1:8080"));
     }
 }
