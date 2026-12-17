@@ -16,7 +16,7 @@ PhoneBeam packs Android / iOS capture sessions, a local HTTP + WebSocket server,
 ## Features
 
 - **One terminal command**: run `phonebeam`. It discovers Android / iPhone devices over USB automatically; with a single device it starts mirroring immediately, with multiple devices it shows a selection menu.
-- **Cohesive single-window design**: a dark radial-gradient backdrop with the phone picture centered inside a softly rounded frame (14px corners, hairline highlight, soft shadow) and balanced margins on all sides. A 42px-wide frosted-glass pill control capsule floats inside the window on the right, vertically centered, never touching the edges or covering the picture. Buttons:
+- **Cohesive single-window design**: a dark radial-gradient backdrop with the phone picture centered inside a softly rounded frame (14px corners, hairline highlight, soft shadow) and balanced margins on all sides. A 40px-wide flat pill control capsule floats inside the window on the right, vertically centered, never touching the edges or covering the picture. Buttons:
   Home / Back / Recents / Volume ± (press-and-hold repeat) / Mute / Power / Rotate / Notifications / Quick Settings / Soft keyboard / Wake / Paste / Text input / Screenshot PNG / Fullscreen / Keyframe / Session info.
 - **Embed into any project**: two lines with `<script src="…/embed.js">` + `<phone-beam>`, or a one-line `iframe`, or one line `startPhoneBeam('ios')` in an Electron/Node main process via the npm package.
 - **Tiny footprint**: ~**2.9 MB** release binary (hand-written minimal HTTP/1.1 + WebSocket server, fat LTO + `opt-level="z"` + strip).
@@ -111,7 +111,7 @@ Interactive selection with multiple devices (shown by the outer `phonebeam` comm
 | `--port <n>` | `0` | Local HTTP/WS port; 0 = pick a free port |
 | `--max-size <px>` | `1600` | Android longest edge in pixels; 0 = native resolution |
 | `--bit-rate <bps>` | `8000000` | Android video bit rate |
-| `--fps <n>` | `60` | Android frame-rate cap |
+| `--fps <n>` | `0` | Android frame-rate cap; `0` = no software cap (follows the device refresh rate, recommended) |
 | `--window` / `--app` | Default for bare invocation | Open the single standalone window (rounded phone frame + in-window floating pill capsule, centered in the work area and clear of the taskbar) |
 | `--open` | off | Open the local demo page in the default browser once ready |
 | `--json` | off | JSON output for `list` |
@@ -129,7 +129,7 @@ On session end it prints `{"event":"ended","platform":"…","reason":"…"}`; `s
 Bare `phonebeam` enables `--window` by default and launches one Chrome/Edge `--app` window without an address bar, centered in the system work area (automatically clear of the taskbar).
 
 - **Dark ambient backdrop + rounded picture frame**: a low-contrast dark radial gradient fills the window; the phone picture scales to fit with 14px rounded corners, a 1px highlight hairline and a soft shadow, leaving a balanced 12px margin on the top, bottom and left.
-- **In-window floating pill capsule**: placed 10px from the inside right edge and vertically centered. A 42px-wide frosted-glass pill (subtle vertical gradient, hairline border, light blur) holds 32px icon buttons, showing only the controls valid for Android or iOS. It never touches the edges or covers the picture, and recenters/shrinks naturally when the platform has fewer buttons.
+- **In-window floating pill capsule**: placed 10px from the inside right edge and vertically centered. A 40px-wide flat pill (solid dark fill, hairline border, soft shadow, no costly backdrop blur) holds 30px icon buttons, showing only the controls valid for Android or iOS. It never touches the edges or covers the picture, and recenters/shrinks naturally when the platform has fewer buttons.
 - Each session uses a throw-away browser profile so `--window-size` / `--window-position` are honored. On normal exit (`q` / `Ctrl+C` / device disconnect) the window closes itself and the profile is removed.
 
 Control-bar buttons (shown/hidden automatically per platform):
@@ -236,7 +236,7 @@ On top of mirroring and manual control, PhoneBeam ships an **optional, model-plu
 
 ### Standalone AI panel (`?app=1`)
 
-- The AI engine loads only in the standalone window (`phonebeam` enables `--window` by default; the page carries `?app=1`). Its entry button sits in the floating right-side pill capsule and opens an in-window bottom panel in the same dark frosted-glass style.
+- The AI engine loads only in the standalone window (`phonebeam` enables `--window` by default; the page carries `?app=1`). Its entry button sits in the floating right-side pill capsule and opens a flat dark dock at the bottom of the window in the same solid/outline style as the capsule (no backdrop blur). Whenever the panel or confirm bar is visible, the stage reserves bottom space and the phone picture scales down proportionally, so neither ever covers the picture; expanding the log adjusts the reserved space in real time.
 - The panel supports single-step actions (e.g. "tap the login button") and multi-step tasks (e.g. "open Settings, go to WLAN"), with a goal input, run/stop, mode selection (confirm / auto / dry-run), step log, and error messages.
 - The first open shows a privacy notice: AI sends the current screenshot to the configured model service; you confirm before continuing. The current provider stays visible while a run is active.
 - Double-pressing `Esc` (twice within 800ms) stops the run immediately; a single `Esc` keeps the existing "back to phone" behavior. On stop, the pending command queue is cleared and no further device input is sent.
@@ -316,11 +316,13 @@ iPhone        ──USB──▶ DisplayService (HEVC) ────────�
 - **Size**: release binary ~**2.9 MB** (down ~65% from the earlier axum build at 8.63 MB). Dependencies: tokio/bytes/serde/serde_json/base64/log + local protocol implementation + idevice only.
 - **HTTP/WS server**: `src/server.rs` is a tiny hand-written implementation (HTTP/1.1 parsing, built-in SHA-1 for the RFC6455 handshake, 7/16/64-bit frame lengths, masking, fragmentation, ping/pong/close, 1 MB frame cap).
 - **Frame path**: decoded AVCC/HVCC samples get only a 10-byte header and are written straight to TCP via the Hub broadcast with `TCP_NODELAY`; no transcoding, no re-muxing.
-- **Frontend**: WebCodecs `VideoDecoder` + `optimizeForLatency`, `ctx.drawImage(frame, 0, 0)` straight to canvas. `?app=1` is the cohesive single window (ambient backdrop + rounded picture frame + in-window floating pill capsule); the capsule shares the same WebSocket as the picture, adding no extra connection or decoder. The FPS figure counts decoded frames per second: Android shows 0 frames / 0 decoded fps when static and iOS ~20 fps idle are system characteristics (not stutter); both reach ~60 fps while content changes.
+- **Frontend**: WebCodecs `VideoDecoder` + `optimizeForLatency`, `ctx.drawImage(frame, 0, 0)` straight to canvas; the canvas uses `{ alpha: false, desynchronized: true }` to reduce compositing latency. `?app=1` is the cohesive single window (ambient backdrop + rounded picture frame + in-window floating pill capsule) where the panel/confirm dock dynamically reserves bottom stage space; the capsule shares the same WebSocket as the picture, adding no extra connection or decoder. The FPS figure counts decoded frames per second: Android shows 0 frames / 0 decoded fps when static and iOS ~20 fps idle are system characteristics (not stutter); both approach 60 fps while content changes.
+- **Frontend size**: readable sources stay in `src/web/` (Node tests import them directly); `node scripts/minify-web.mjs` uses esbuild to generate `src/web/dist/`, which Rust embeds at compile time. Total frontend assets drop from 189,077 B to 107,008 B (-43.4%); AI JS drops from 118,415 B to 58,161 B (-50.9%, 20,149 B gzip). The documented 40 KiB uncompressed budget is still not met (58,161 B) and is recorded as a remaining item in the acceptance log.
+- **Low-latency path**: Android defaults to `--fps 0` (no software pacing, avoiding 60 Hz frames dropped at the 16.67 ms boundary); the Android video socket uses a 256 KiB buffered reader and a single-scan NAL length conversion; WebSocket video frames are written with vectored I/O (no per-frame payload copy), and loopback links enable quick ACK.
 - **iOS input**: HID injection; back = left-edge gesture, recents = double-click Home, wheel = short swipe gesture; hvcC is re-parsed only on parameter-set frames.
 - **Developer Mode**: `src/devmode.rs` queries/triggers via Apple's AMFI service; fixes an `early eof` caused by reusing the connection (opens a fresh AMFI connection per request).
 
-Measured baseline (Windows 11 + Chrome hardware decode, OnePlus 6 / iPhone 13): Android 756×1600 AVC decodes fine; the single window is 443×805 (centered in a 1536×864 work area, clear of the taskbar) with the rounded picture and all 15 Android capsule buttons visible without scrolling; iOS 1170×2532 HEVC opens a 435×805 window whose capsule shrinks to iOS buttons and stays vertically centered, 42–59 fps while dragging; 59–61 fps steady over a direct WebSocket (iOS).
+Measured baseline (Windows 11 + Chrome hardware decode, OnePlus 6 / iPhone 13): Android 756×1600 AVC decodes fine; the single window is centered in a 1536×864 work area, clear of the taskbar, with the rounded picture and all 15 Android capsule buttons visible without scrolling; the iOS 1170×2532 HEVC capsule shrinks to iOS buttons and stays vertically centered. After optimization (precise per-interval sampling): Android unlocked swipe 3 runs `59.74 / 59.63 / 59.68 fps` (mean 59.68, SD 0.58–0.84); AI fake+dry-run continuous 2 runs `59.83 / 59.77 fps` (mean 59.80, +0.2% vs idle, within the ≤3% budget); iOS 2 runs `55.70 / 56.17 fps` (mean 55.94).
 
 ## Repository layout
 
