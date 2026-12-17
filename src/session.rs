@@ -81,12 +81,23 @@ pub enum ControlMsg {
         #[serde(default)]
         dy: f32,
     },
+    LongPress {
+        x: f32,
+        y: f32,
+        #[serde(default = "default_long_press_ms")]
+        duration_ms: u64,
+    },
     Keyframe,
     Ping,
 }
 
 fn default_swipe_ms() -> u64 {
     220
+}
+
+/// Default long-press hold time in milliseconds (clamped to 300..3000 by the backends).
+pub fn default_long_press_ms() -> u64 {
+    650
 }
 
 pub struct Hub {
@@ -218,5 +229,40 @@ impl Hub {
             "uptime_ms": self.started.elapsed().as_millis() as u64,
             "error": self.last_error.lock().unwrap().clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_press_default_duration() {
+        let msg: ControlMsg = serde_json::from_str(r#"{"type":"long_press","x":0.5,"y":0.5}"#)
+            .expect("long_press without duration_ms should parse");
+        match msg {
+            ControlMsg::LongPress { x, y, duration_ms } => {
+                assert!((x - 0.5).abs() < 1e-6);
+                assert!((y - 0.5).abs() < 1e-6);
+                assert_eq!(duration_ms, default_long_press_ms());
+                assert_eq!(duration_ms, 650);
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn long_press_explicit_duration() {
+        let msg: ControlMsg =
+            serde_json::from_str(r#"{"type":"long_press","x":0.2,"y":0.8,"duration_ms":1200}"#)
+                .expect("explicit duration should parse");
+        match msg {
+            ControlMsg::LongPress { x, y, duration_ms } => {
+                assert!((x - 0.2).abs() < 1e-6);
+                assert!((y - 0.8).abs() < 1e-6);
+                assert_eq!(duration_ms, 1200);
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
     }
 }
