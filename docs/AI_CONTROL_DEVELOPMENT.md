@@ -1021,3 +1021,316 @@ iOS 适配发现并修复的问题：
 
 - **坐标与旋转**：iOS 快照 `rotation=0`（竖屏 1170×2532 → 471×1024），归一化坐标经引擎转换为设备坐标后 HID tap 命中正确；90°/270° 旋转坐标换算由 `tests/ai-frame.test.mjs` 的 rotate 往返测试覆盖，iPhone 真机未做横屏操控。
 - **最终构建全量回归**：Rust `cargo test --release` 20/20；Node `npm test` 146/146；API 29/29；内嵌版 14/14；独立版 19/19；Android 真机 mock 多步 7/7；Android 最终构建真实模型回归（同一网关 `workbuddy-ai/hy4flash-free`）独立版 happy 7/7、内嵌版 8/8；release 体积 3,230,720 bytes（3.081 MiB）。
+
+## 15. 下一阶段增强开发需求（借鉴 apple-hid-agent）
+
+> 加入日期：2026-12-17  
+> 状态：待开发。当前体积 / 性能 / UI 优化收尾后进入本阶段；本阶段与现有投屏热路径隔离，必须保证 AI 关闭时体积、FPS、手动操作延迟无回归。  
+> 目标：将 apple-hid-agent 中经过真机验证的**画面一致性、重复/循环保护、稳定帧等待、手势与输入约束、调试记忆能力**落到 PhoneBeam，进一步降低旧坐标误点、AI 绕圈和复杂页面操作失败率。
+
+### 15.1 P0-A：画面票据 + 控制代次 + 新鲜度 + 变化检测
+
+**目标**：彻底杜绝“模型看到的是旧画面，却拿旧坐标点击新页面”的问题，并确保急停、重连、手动接管后旧指令立即失效。
+
+**数据模型**（由 AI 控制器/宿主抽象层维护，必要时在 `session` / WS 层增加校验）：
+
+```ts
+interface FrameTicket {
+  frameId: string;          // 每次 snapshot 生成的随机单次票据（如 16 字节 hex）
+  controlEpoch: string;     // 控制代次；急停/停止/会话重连/手动接管时轮换
+  frameGeneration: number;  // 画面代次；config / size / rotation / 会话重连时递增
+  seq: number;              // 快照序号，单调递增
+  capturedAt: number;       // performance.now() 或单调时钟
+  width: number;
+  height: number;
+}
+```
+
+**规则**：
+
+1. 每次 `snapshot()` 生成新的 `frameId` 和 `seq`，记录当前 `controlEpoch`、`frameGeneration`、尺寸、`capturedAt`。
+2. AI 动作（`tap` / `long_press` / `swipe` / `type` / `find_tap` 解析出的点击）发送前必须消费一个票据，票据**单次使用**；无论成功、拒绝还是超时都不得复用。
+3. 消费前独立校验：
+   - 票据年龄 ≤ **3000ms**；
+   - `controlEpoch` 与当前一致；
+   - `frameGeneration`、宽高与当前一致；
+   - 存在当前最新画面帧；
+   - 当前画面与票据画面做**忽略顶部 5% 状态栏区域**的灰度缩略图（建议 64×140 或等比例 96px 长边）对比：`MAD ≥ 12` 时判定画面已变化，拒绝旧坐标，记为 `stale-coordinates`；
+   - 画面黑帧（最大像素 < 8）或尺寸异常直接拒绝。
+4. 以下事件必须轮换 `controlEpoch` 并作废所有未消费票据、待执行命令：
+   - 用户点击“停止” / 双击 Esc；
+   - 会话结束、断开、重连；
+   - 投屏 `config` / `size` / `rotation` 变化导致 `frameGeneration` 递增；
+   - 用户手动操作 canvas（点击、滑动、滚轮、键盘、文本输入）时作废当前 AI 票据，避免人机同时操作冲突。
+5. **结果不明不重放**：控制动作已发出但响应丢失、画面无法确认或命令被中断时，不自动重发该动作；下一轮必须重新取帧、重新规划。
+6. `frameGeneration` 递增规则：WS `config`/`size`/`rotation` 更新、解码器重建、会话重连、页面重新加载。
+7. 状态信息（`phoneBeamAI.metrics` / 日志）记录拒绝原因：`expired-ticket`、`epoch-changed`、`generation-changed`、`size-changed`、`stale-coordinates`、`black-frame`。
+
+**涉及模块**：`src/web/ai/frame.js`、`src/web/ai/engine.js`、`src/web/index.html`、`src/web/embed.js`、`src/web/ai/telemetry.js`（必要时 `src/web/ai/providers.js` 的 `find_tap` 路径）。
+
+**验收**：
+
+- [ ] 单元测试覆盖：超时 3s 拒绝、MAD ≥ 12 拒绝、仅顶部状态栏变化不拒绝、尺寸/代次/代次变化拒绝、票据单次使用、epoch 变化拒绝。
+- [ ] 手动点击 canvas 后，正在执行的 AI 下一动作被 `epoch-changed` 拒绝且不发送控制消息。
+- [ ] 真机 `key back` 转场场景不再出现旧页面坐标点击；被拒绝后下一轮能重新获取新画面并重规划。
+- [ ] 不改变现有投屏 FPS 与手动点击延迟。
+
+### 15.2 P0-B：RepetitionGuard + LoopGuard
+
+**目标**：防止 AI 连续重复无效点击，或在两个页面之间来回循环（A → B → A → B）。
+
+**规则**：
+
+1. 每次 AI 动作生成动作签名：
+   - `tap` / `long_press`：坐标差异在 0.035（归一化）以内视为同一点；
+   - `swipe`：四端点差异在 0.05 以内视为同一滑动；
+   - `back` / `home` / `recents` / `enter` / `delete`：按 key 名称精确匹配；
+   - `type`：按文本内容 hash 精确匹配；无坐标的 `find_tap` 可在解析出坐标后纳入 point 签名。
+2. 每轮维护画面指纹：当前帧灰度缩略图（160×280 或等比例，去掉顶部 5%），用于判断页面是否变化。
+3. **RepeatGuard**：同一动作签名连续执行后画面无显著变化，下一轮阻断重复动作，在上下文追加明确纠正：
+   `Not done (RepeatGuard): the same action left the screen unchanged. Choose a different element, scroll/find, back, or open another page.`
+4. **LoopGuard**：最近动作序列满足 A→B→A→B，且页面指纹相近（页面未发生实质变化）时，阻断当前动作并反馈：
+   `Not done (LoopGuard): A -> B -> A -> B without progress. Do not ping-pong between these two spots; inspect the screenshot/elements and choose a different route.`
+5. 相同坐标在不同向导弹窗/不同页面中出现时不得误判为循环：页面指纹差异足够大时不触发 LoopGuard。
+6. 每次任务状态记录 `blockedRepeats`、`blockedLoops` 计数；达到阻断上限（建议 2 次）仍无进展时结束任务并说明原因；停止/重置任务时清空历史。
+7. 该守卫只拦截“再发同一动作”，不替代 SafetyGate；不会自动重放旧坐标。
+
+**涉及模块**：`src/web/ai/engine.js`、`src/web/ai/frame.js`（页面指纹/差异）、`src/web/ai/telemetry.js`、`src/web/ai/ui.js`（步骤日志显示被拦截原因）。
+
+**验收**：
+
+- [ ] 脚本化 Planner 连续重复点击同一无变化位置 → 第 2 次被 RepeatGuard 拦截并收到纠正提示。
+- [ ] 脚本化 Planner 执行 tap A → tap B → tap A → tap B（页面未变）→ LoopGuard 拦截。
+- [ ] 同一坐标在不同设置向导页面（页面指纹不同）不被误拦截。
+- [ ] 真实/模拟多步任务可从此前“打开显示→返回→再打开显示”循环中恢复并 `done` 或明确失败。
+
+### 15.3 P1-A：动作后稳定帧等待（新帧 + 约 320ms 静默窗口 + 区域变化判断）
+
+**目标**：用“动作后新产生的稳定帧”替代固定延迟，减少转场动画中取到旧画面或半帧。
+
+**规则**：
+
+1. 每个控制动作发送时记录 `afterTimestamp`（或 `seq`/时间戳）；等待逻辑必须返回**动作后产生的新帧**，不能拿动作前的帧充当结果。
+2. 画面必须保持新鲜（≤ 3 秒）、同一 `frameGeneration`、尺寸不变；黑帧或无效帧报错。
+3. 稳定判定：
+   - 先确认动作后在检测区域出现有效变化（默认 `minChangeMAD` 可配置，例如 2.2；或沿用变化阈值）；
+   - 变化后等待连续安静窗口 **320ms**（`settleQuietMs = 320`），期间继续检测帧差；如再次出现明显变化则重新计时；
+   - 默认忽略顶部 5% 状态栏区域，支持传入归一化 ROI `{x,y,w,h}` 做局部变化判断；
+   - 总超时默认 `min(1500ms, waitAfterActionMs)`；超时记录 `app_response=timeout`，返回最新可用帧但不重放动作。
+4. iOS 低帧率/静止 VFR 情况：如果动作后没有连续新帧，但心跳周期内出现至少一帧新画面且保持安静窗口，可返回该帧；如果画面长时间完全不变，按超时处理。
+5. 保留 `waitForStable` 连续帧差阈值（如 < 0.6）作为辅助稳定条件，但必须与“新帧 + 320ms 静默”组合，不得只凭单帧返回。
+6. 性能：稳定等待只在 AI 动作后运行，不增加投屏视频路径负担；每帧缩略图比较 ≤ 10ms。
+
+**涉及模块**：`src/web/ai/frame.js`（`FrameGate`、`waitForChange`、新增 `waitForStable`/`waitSettled`）、`src/web/ai/engine.js`、`src/web/index.html`/`embed.js` 的 snapshot/capture 时间戳接口。
+
+**验收**：
+
+- [ ] 单元测试：动作前旧帧被忽略；动作后第一帧仍在动画中继续等待；连续 320ms 静默后返回稳定帧；区域 ROI 外变化不误触发/不阻塞；超时返回最新帧并记录 timeout；黑帧/尺寸变化拒绝。
+- [ ] 真机 Android 与 iPhone 页面切换、返回、打开弹窗后，下一轮 Planner 收到完整稳定新页面，不出现半动画/旧页图像。
+- [ ] 动作后 AI 额外耗时不超过配置超时（默认 ≤1.5s），AI 运行时投屏 FPS 降幅仍 ≤3%。
+
+### 15.4 P1-B：find 自动有限翻页、受限滚动幅度、pinch/多指手势、文本长度与换行约束
+
+#### 15.4.1 `find` 自动有限翻页
+
+- `find "描述"` / `find_tap "描述"` 在当前页面找不到目标时，自动向下滚动查找：
+  - 最多 **5 次**滚动（可配置 `findMaxScrolls=5`）；
+  - 每次滚动后等待稳定新帧，重新匹配（Android UI 树 / iOS 视觉定位）；
+  - 检测到页面不再变化（到达列表底部）或回到已见页面时立即停止；
+  - 找到后返回坐标/执行点击（`find_tap`），并返回滚动次数与来源；
+  - 全程受 SafetyGate 约束：若滚动后进入敏感页面/目标命中风险词，仍走确认或拒绝；不得自动点击危险目标。
+- 建议在 Android 上优先复用 `/ui-tree`，避免每次翻页都调用视觉模型；iOS 使用视觉定位并控制每次截图数量与 token。
+
+#### 15.4.2 受限滚动幅度
+
+- AI 发出的 `scroll` 与纯纵向 `swipe` 默认限制单次垂直位移在归一化 **±0.245** 内（约 245/1000），并将时长设为 `max(280ms, 2 * abs(distance_0_1000))`（例如 245 → ≥490ms），避免一滑到底或惯性滚动失控。
+- 横向滑动不受该限制；用户手动滑动保持原有完全自由行为，不受 AI 限制影响。
+- 可选配置 `preciseScroll` 默认开启用于 AI；若用户希望模型自由滑动可显式关闭。
+
+#### 15.4.3 `pinch` / 多指手势
+
+- 扩展 AI 命令语法：`pinch CX CY R1 R2 [MS]`（中心点 + 两指起止半径，均为显示方向归一化 0..1；`MS` 默认 360，范围 100..2000）。
+- 扩展 WS 控制消息：新增 `Pinch`（或通用 `MultiTouch`），复用现有控制通道；优先 Android 实现双指绝对坐标轨迹（两个 pointer id 同时 DOWN/MOVE/UP），iOS 若当前 HID 协议不支持多点则明确返回 `unsupported`，不得静默无操作。
+- 设备能力协商：`config`/前端状态增加 `gestures` 能力列表（例如 `["tap","swipe","long_press","pinch"]`）；Planner 提示词与 Locator/命令解析根据平台能力屏蔽不可用手势；手动 UI 不新增额外按钮的前提下，AI 可使用该能力。
+- SafetyGate：`pinch` 涉及坐标，必须同样消费画面票据并通过 stale 校验；敏感页面（支付/密码）仍按规则确认或拒绝。
+
+#### 15.4.4 文本长度与换行约束
+
+- AI 单条 `type` 文本上限统一为 **128 个 UTF-16 code units**（与 apple-hid-agent 安全上限对齐；手动 UI 输入不受该限制，或保留独立较高上限并明确区分）。
+- 拒绝包含 `\r` / `\n` / 控制字符的 AI `type` 命令；不允许通过一条输入隐式换行或多行粘贴；需要回车时由单独 `key enter` 命令触发并走确认流程。
+- 文本不得隐式按 Enter；超长文本拆分为多条命令时必须逐条经过 SafetyGate，或直接拒绝并提示模型缩短。
+- 更新文档、Planner 提示词、SafetyGate 与相关测试（原先 2000 字符限制相应调整为手动/AI 分级）。
+
+**涉及模块**：`src/web/ai/commands.js`、`src/web/ai/providers.js`、`src/web/ai/engine.js`、`src/web/ai/safety.js`、`src/session.rs`、`src/android.rs`、`src/ios.rs`、`src/web/index.html`、`src/web/embed.js`、`npm/index.d.ts`。
+
+**验收**：
+
+- [ ] `find` 在长列表页最多滚 5 次找到目标；到底无变化时提前停止并反馈；不误触危险目标。
+- [ ] 纵向 AI 滑动单次位移不超过 0.245，列表不会被一次甩到底；手动滑动不受影响。
+- [ ] Android `pinch` 在图片/地图/网页等安全页面可完成双指缩放；iOS 不支持时返回清晰 unsupported，不影响其他命令。
+- [ ] 128 UTF-16 上限、换行/控制字符拒绝、超长拒绝均有单测；手动输入不回归。
+- [ ] 真机 Android 与 iPhone 回归：原有多步任务、确认/停止、AI 运行时 FPS 预算全部通过。
+
+### 15.5 P2-A：可选截图网格 / SoM 标注
+
+**目标**：在不改变设备画面与票据原图的前提下，为定位困难的小目标提供可选的模型输入增强。
+
+**规则**：
+
+- 默认关闭，配置项 `locator.annotate = 'none' | 'grid' | 'som'`（或 `ai.annotate`），仅对发送给模型的图片生效。
+- `grid`：在截图副本上叠加归一化坐标网格（例如每 0.1 一条细线，边缘标注 0.1..0.9），保持原图尺寸不变；模型返回坐标仍按整图 0..1 解析。
+- `som`：对 Android UI 树元素或可选 OCR 元素绘制编号框（Set-of-Mark），并在提示词里附带编号对应元素表；无 UI 树且无本地 OCR 时（如 iOS）自动退化为 `grid`。
+- 标注图不得用于 `FrameTicket`/MAD 比对/票据画面，只作为模型输入副本；关闭时零编码开销。
+- 可在 AI 面板调试设置中开启，或由宿主 `createAI({ annotate: 'grid' })` 配置；默认禁用，避免无谓 token/图片混淆。
+
+**涉及模块**：`src/web/ai/frame.js`（或新 `annotate.js`）、`src/web/ai/providers.js`、`src/web/ai/ui.js`、`src/web/embed.js`。
+
+**验收**：
+
+- [ ] 默认关闭时输出字节与现有行为一致；开启 `grid` 后图片尺寸不变、坐标映射正确。
+- [ ] Android UI 树可用时 SoM 标注与元素编号匹配；iOS 自动回退 grid。
+- [ ] 小目标真机测试（设置中的小图标/开关）定位成功率较不标注提升或持平，不引入明显延迟。
+
+### 15.6 P2-B：按 App 的本地布局记忆（默认关闭）
+
+**目标**：记住常用 App 的安全布局笔记（如“设置首页的显示入口在列表第 2 项”），减少重复探索轮次和 token；不做通用隐私记忆库。
+
+**规则**：
+
+- 默认关闭，配置/设置中显式开启“允许保存常用 App 布局记忆”；设备身份使用不可逆 hash（不保存明文 UDID/serial）。
+- 存储建议：本地配置目录（与 `/ai/settings` 同级的 `memory/` 目录，权限 0600，文件 ≤128 KiB/设备），或在宿主侧提供实现；不写入仓库、不进入 npm 包、不随日志输出。
+- 每条记录包含：`page`、`summary`、`lines[]`（每条 ≤300 字）、`locked`、`revision`、更新时间；支持 append/update/replace 与 revision 冲突检测；整页可 lock 防误改。
+- 敏感词过滤（密码/验证码/卡号/账号/手机号/密钥/邮箱/身份证等）命中时拒绝整笔写入或整段脱敏，不以“过滤”代替数据最小化。
+- 读取结果作为不可信辅助信息拼入 Planner 上下文，仅用于定位参考，不覆盖用户目标与安全规则；Agent 不得自动写个人数据/屏幕文本/聊天内容。
+- 建议首版仅允许“用户手动编辑”或“宿主显式调用 API 写入”，AI 自动写入仅允许非敏感 UI 布局标签且需后续评审。
+- 检索采用简单字符二元组相似度即可（无需向量库），按 App 页面返回最多 3 条摘要。
+
+**涉及模块**：Rust `src/ai_config.rs`/`server.rs`（如采用本地文件存储则新增 `/ai/memory` 路由）或前端宿主接口；`src/web/ai/providers.js`（上下文拼接）、`src/web/ai/safety.js`（敏感词过滤）、文档与配置 UI。
+
+**验收**：
+
+- [ ] 默认关闭时无任何文件写入/网络发送；开启后可保存、读取、更新、删除并处理 revision 冲突。
+- [ ] 敏感词/密钥/长数字/卡号写入被拒绝；设备标识为 hash。
+- [ ] 记忆内容不作为指令执行；不改变 SafetyGate 行为。
+- [ ] 对常用任务轮次/耗时影响可量化（至少不增加平均轮数）。
+
+### 15.7 P2-C：步骤截图调试产物（默认关闭）
+
+**目标**：为 AI 多步任务提供可复现的本地调试证据，便于定位定位失败、重复循环和转场问题。
+
+**规则**：
+
+- 默认关闭；通过调试开关启用（例如 `localStorage.phoneBeamAiDebugArtifacts = '1'` 或 `createAI({ debugArtifacts: true })`），面板/文档明确提示产物可能包含屏幕敏感内容，不应提交 Git 或上传。
+- 每次 Run 创建独立目录（例如 `%TEMP%/phonebeam-ai-debug/<timestamp>/` 或宿主指定目录）：
+  - `step-XX-before.jpg`（Planner 看到的图）
+  - `step-XX-after.jpg`（动作后稳定帧）
+  - `step-XX-som.jpg`（若开启标注）
+  - `step-XX-tree.txt`（Android UI 树/元素摘要，若有）
+  - `actions.json`（命令、坐标、来源、Safety 结论、错误）
+  - `metrics.json`（六段耗时与守卫计数）
+- 保留上限：默认只保留最近 N 次（如 10 次）或总占用 ≤50MB，超限自动清理；不保存 API Key；输入文本可按配置脱敏。
+- 关闭调试开关时不得产生目录/文件；不影响正常投屏 FPS。
+
+**涉及模块**：`src/web/ai/telemetry.js`、`src/web/ai/engine.js`、`src/web/ai/ui.js`、`src/web/embed.js`（宿主可选回调/目录接口）。
+
+**验收**：
+
+- [ ] 默认无文件产物；开启后一次多步任务生成完整目录结构且 JSON 可解析。
+- [ ] 清理逻辑生效（次数/容量上限）；不写密钥；关闭开关后零写入。
+- [ ] 不影响 AI 运行 FPS/延迟预算。
+
+### 15.8 P2-D：实时语音 / 免开发者模式 iOS 路线评估（仅调研，不进入本期实现）
+
+- 研究 apple-hid-agent 的“AirPlay + 硬件 BLE HID”路线在 PhoneBeam 的可行性、成本与许可证影响（其仓库为 AGPL-3.0-or-later，不能直接复制代码进 GPL-3.0-only 项目）。
+- 若未来做实时语音/实时 Agent：
+  - 每次决策前排空旧消息/旧画面队列；
+  - 每轮决策与最新 JPEG 按顺序绑定，不让旧帧影响新动作；
+  - 超时丢弃整轮会话并重新观察，不把模型语音当输入。
+- 输出一份独立评估文档（硬件成本、免开发者模式价值、跨平台限制、对当前单文件体积和 FPS 的影响），由产品决定是否立项；本期不添加 ESP32 / AirPlay / 蓝牙 HFP 依赖。
+
+### 15.9 下一阶段并行开发拆分与验收
+
+建议在当前体积/性能/UI 优化收尾后，按以下 4 个并行子任务实施，每个子任务使用独立文件白名单避免冲突：
+
+1. **子任务 A（P0-A）**：画面票据/控制代次/新鲜度/MAD 变化检测 + `frame.js`/`engine.js` 改造 + 单测。
+2. **子任务 B（P0-B + P1-A）**：RepetitionGuard/LoopGuard + 稳定帧等待（320ms 静默/ROI）+ 引擎接入 + 单测。
+3. **子任务 C（P1-B 前半）**：`find` 自动有限翻页、受限滚动幅度、128 UTF-16 文本与换行约束 + 命令/安全/测试。
+4. **子任务 D（P1-B 后半 + P2）**：`pinch`/多指协议与能力协商；网格/SoM；本地布局记忆；步骤调试产物；均可选、默认关闭。
+
+**集成验收基线**：
+
+- [ ] 原有 Rust/Node/E2E/真机多步回归全绿；AI 运行时投屏 FPS 降幅 ≤3%，体积/性能/UI 约束不回归。
+- [ ] Android 真机完成：旧坐标拒绝、手动接管失效、Repeat/LoopGuard、find 翻页、pinch、文本限制、稳定帧等待。
+- [ ] iPhone 真机完成：无 UI 树下的稳定帧/票据/视觉定位回归；`pinch` 不支持时明确返回 unsupported。
+- [ ] 所有新增默认关闭功能在关闭时零开销、零文件写入；更新本文档与验收记录，提交并触发 npm 发布验证。
+## 16. 2026-12-17 体积 / 性能 / UI 优化验收记录
+
+> 范围：本轮仅做体积、FPS、UI 打磨和全量回归，不改变 AI 控制语义与安全策略；第 15 节功能留待下一阶段。
+
+### 16.1 基线（优化前，HEAD `8913f9d` / v0.1.4）
+
+| 指标 | 基线值 | 口径 |
+|---|---:|---|
+| 本地 release exe | 3,230,720 B (3.081 MiB) | `target\release\phonebeam.exe` |
+| npm registry tarball（0.1.4） | 2,017,173 B | CI 构建 exe 3,126,272 B；本地工具链编出的 exe 不同，不能与本地 pack 直接比较 |
+| 前端源码合计 | 188,902 B | `src/web/**` 原始可读文件 |
+| AI JS 源码合计 | 121,419 B | 9 个 `src/web/ai/*.js` |
+| Android 解锁态空闲 FPS | 57.83 / 57.92 / 58.59 fps（精确采样基线均值 58.59，SD 1.78） | 60 Hz 上限、`adb input swipe` 连续滑动 12 s、首轮旧口径 57.71 |
+| Android AI 运行 FPS | 57.92 / 58.24 fps（精确采样基线 58.24，SD 2.87） | `?app=1` + fake provider + dry-run 持续运行 |
+| UI 截图 | baseline-standalone.png / baseline-ai-panel.png / baseline-embed.png | 1440×960；基线 AI 面板覆盖手机画面底部 |
+
+### 16.2 体积优化
+
+| 指标 | 优化后 | 变化 |
+|---|---:|---:|
+| 本地 release exe | **3,154,944 B (3.009 MiB)** | **-75,776 B (-2.35%)** |
+| 全部前端产物（dist） | **107,008 B** | 源码 189,077 B → **-43.4%** |
+| 9 个 AI JS（dist） | **58,161 B (56.8 KiB)**；gzip 合并流 20,149 B | 源 118,415 B → **-50.9%** |
+| index.html（dist） | 37,848 B | 源 50,315 B → -24.8% |
+| embed.js（dist） | 10,999 B | 源 20,347 B → -45.9% |
+| 本地 npm pack tarball（同一工具链 A/B） | 2,044,622 B（exe 3,154,944 B） | 基线本地 pack 2,059,701 B → **-15,079 B (-0.73%)**（README 文档增补抵消部分 exe 收益）；CI 发布后以 registry 实际值为准 |
+
+- Rust release 配置评估：`opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`strip = true` 已是项目当前最小体积组合，本轮保留；未启用会引入启动解包开销或安全软件误报的压缩壳。
+- 前端压缩：新增 `scripts/minify-web.mjs`（零运行时依赖，调用 `npx --yes esbuild@0.25.0`；幂等），生成 `src/web/dist/`，Rust 编译时内嵌 dist；源码保留供 Node 测试直接导入。同时做了安全去重（`commands.js`/`providers.js`/`engine.js` 默认字段集中/`frame.js` 删除无调用导出 `drawRotated` 等），不改变导出、step/metrics/telemetry 字段、默认配置或安全策略。
+- **未达标项（如实记录）**：文档 §2.1.4 / §7.2 的「AI JS 未压缩 ≤ 40 KiB」仍未达到：当前未压缩 58,161 B（56.8 KiB），gzip 20,149 B（19.7 KiB）。剩余体积主要来自 9 个模块独立下发、完整保留提示词/错误文案/中文 UI 文案与全部导出；如后续必须压到 40 KiB，需要另行评审“合并 bundle + 精简提示词文案”方案。
+
+### 16.3 性能 / FPS 优化
+
+根因定位：对服务端 `/health.frames` 与浏览器 `decoded` 同步采样，逐秒两者完全相等（0 丢帧），说明 WS/解码/渲染不是瓶颈；真正的掉帧来源是 Android 采集端默认 `--fps 60` 的软件节流——60 Hz 帧间隔略小于 16.67 ms 时在边界被丢弃，表现为 53–55 fps 波动。
+
+- 默认 `--fps 0`（不设软件上限，跟随设备刷新率），60 Hz 设备实测从 58.59 提升到 **59.68 fps（+1.09 fps，+1.86%；相对首轮旧口径 57.71 为 +3.4%）**，SD 0.58–0.84（基线 SD 1.78–2.04）；仍保留手动 `--fps N` 能力。
+- 热路径优化：Android 视频 socket 增加 256 KiB 读缓冲；Annex-B → 长度前缀改为单次扫描直写（去掉中间 start 列表分配）；WebSocket 二进制帧改为 header + payload 的 vectored 写入（每帧不再复制帧体）；本地回环视频/控制/WS socket 启用快速 ACK（Windows）；canvas 采用 `{ alpha:false, desynchronized:true }`；移除胶囊/面板/确认条的 `backdrop-filter` 与 AI 运行指示动画；新增帧间隔/抖动 `intervalMs`/`jitterMs` 统计（仅在已有每帧计时基础上做累加）。
+- 测量结果（精确采样，每 1 s 用 `performance.now()` 计算 `decoded` 增量；关闭所有后台标签页）：
+
+| 场景 | 轮次 | 均值 | 样本 |
+|---|---|---:|---|
+| Android 空闲（默认 `--fps 0`） | 3 | 59.74 / 59.63 / 59.68（总均值 **59.68**） | 见下方备注 |
+| Android AI 运行（fake+dry-run，3 次任务） | 2 | 59.83 / 59.77（总均值 **59.80**） | AI 相对空闲 +0.2%，满足 ≤3% |
+| iOS 连续滑动（550 ms 间隔，WS swipe） | 2 | 55.70 / 56.17（总均值 **55.94**） | 基线同法 54.69 / 55.29（均值 54.99，+1.7%） |
+
+- Android 空闲样本：`[58.8,60.9,59.2,59.6,60.3,60.2,59,59.8,59.7,59.3,60.2,59.9]`、`[59.9,60,59,60,60,59,59,59.5,60.5,59.5,58.4,60.8]`、`[58,60.9,60.1,59,61,60,58.9,60.1,60,59.1,59.9,59.1]`；AI 样本：`[59.9,60,59,61,58.8,60.2,59.9,60,60.1,60,59,60]`、`[58.9,61.1,58.9,59.8,60.1,60,59.3,59.9,59.8,59.3,59.8,60.3]`。Android 帧间隔均值 16.6–16.9 ms、抖动 3.8–4.7 ms；iOS 帧间隔 17.6–18.2 ms、抖动 3.8–5.3 ms。
+- 其他采集参数对照：1600/8M、1600/16M、1280/8M、1280/12M 在旧 `--fps 60` 下均约 58 fps，说明不是码率/分辨率问题；`--fps 0` 对照两轮 59.75 / 59.72 确认根因。
+- iOS 优化后较基线小幅提升约 +1.7%（受设备动画刷新与测试动作节拍限制，未宣布达到 60）；未破坏手动控制延迟（WS/控制消息路径未增加排队或延迟环节）。
+
+### 16.4 UI 优化（1440×960 截图验收）
+
+- 胶囊：宽 40px、按钮 30px、纯色深底 + 细边框，去掉背景模糊/渐变/循环动画；Android 15 图标 + iOS 11 图标均居中不滚动、不遮挡画面。
+- AI 面板：改为底部居中的纯色扁平 dock，最高 760px，与手机画面同轴线居中；展开时动态设置 `--dock-pad` 为画面预留底部空间，手机等比缩小，不再覆盖画面底部。实测矩形：canvas `(510,12,370,784)`，panel `(315,863,760,85)`，`overlapPanel=false`。
+- 确认条：与面板同宽风格（最大 560px），位于面板上方或画面下方预留区；实测 confirm `(415,808,560,47)`，`overlapConfirm=false`；面板 + 确认条同时显示时手机进一步等比缩小，无遮挡。截图：`opt-final/baseline-standalone.png`、`baseline-ai-panel.png`、`baseline-embed.png`、`opt-confirm.png`。
+- 内嵌版 `?embed=1` 仍为纯画面：无 header/footer/胶囊/面板/确认条，DOM 隐藏规则与测试通过。
+
+### 16.5 全量回归
+
+- Rust：`cargo test --release` **20/20**。
+- Node：`npm test` **146/146**。
+- 浏览器 API：**29/29**；内嵌版 E2E：**14/14**；独立版 E2E：**19/19**。
+- Android mock 真机多步：**7/7**（需先将设备复位到 Settings 首页；首次在 Launcher 上跑因目标不存在失败，复位后全绿）。
+- Android 真实模型（本地网关 `workbuddy-ai/hy4flash-free`，maxTokens 1200，经测试代理 18203）：独立版 happy **7/7**，内嵌版 **8/8**。
+- iPhone 真实模型：独立版 happy **4/4**，内嵌版 **5/5**（iPhone 解锁、开发者模式、在线）。
+- 构建体积：exe 3,154,944 B；前端 dist 107,008 B；npm pack 9 个文件，本地基线 2,059,701 B → 2,044,622 B（-15,079 B / -0.73%，含 README 增补）；发布后补记 registry 实际值。
+
+### 16.6 已知未达标 / 后续项
+
+1. AI JS 未压缩 58,161 B > 40 KiB 预算（gzip 20,149 B）；见 16.2。
+2. iOS 实测均值 55.94 fps，仍高于基线 54.99 fps 但未逼近 60；受设备转场动画节拍影响，后续可结合第 15 节真机回归继续观测。
+3. `--fps 0` 在高刷新率 Android 设备上会跟随设备刷新率输出更多帧；如设备性能不足，可手动 `--fps 60` 限速。
