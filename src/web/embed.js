@@ -5,7 +5,11 @@
  *
  * Without a `ws` attribute the element connects to ws://<host-of-embed.js>/ws.
  * Public API on the element: .status, .send(obj), .key(name), .tap(x,y),
- * .swipe(...), .text(str), .keyframe(); events: ready, stats, error, ended.
+ * .swipe(...), .text(str), .keyframe(), .snapshot(opts), .longPress(x,y,dur),
+ * .scroll(x,y,dx,dy), .createAI(config); events: ready, stats, error, ended.
+ *
+ * AI engine (/ai.js) is only loaded lazily by createAI(); the base script
+ * issues no AI network request and renders no AI UI until then.
  */
 (() => {
   if (customElements.get('phone-beam')) return;
@@ -13,6 +17,17 @@
   const DEFAULT_WS = SCRIPT && SCRIPT.src
     ? SCRIPT.src.replace(/^http/i, 'ws').replace(/\/embed\.js(\?.*)?$/i, '/ws')
     : null;
+
+  const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v) || 0));
+  const JPEG_BUDGET = 1.5 * 1024 * 1024; // hard per-frame byte cap
+
+  // Derive the HTTP origin that serves this embed.js (used by createAI / /ai.js).
+  function scriptOrigin(src) {
+    if (!src) return null;
+    try { return new URL(src).origin; } catch (_) { return null; }
+  }
+  const SERVER_ORIGIN = scriptOrigin(SCRIPT && SCRIPT.src);
 
   const CSS = `
     :host{display:block;position:relative;background:#000;overflow:hidden;contain:strict;min-height:80px}
@@ -34,9 +49,10 @@
       this.state = {
         ws: null, decoder: null, config: null, rotation: 0, state: 'connecting', ready: false,
         frames: 0, decoded: 0, fps: 0, recvFps: 0, idle: true, error: null, lastFrameAt: 0,
+        seq: 0,
       };
       this._needKey = true; this._lastTs = 0; this._decFps = 0; this._recvFps = 0;
-      this._ptr = null; this._retry = null;
+      this._ptr = null; this._retry = null; this._aiModule = null;
       this._onFrame = (f) => this._videoFrame(f);
 
       const cv = this.canvas;
@@ -101,6 +117,93 @@
     swipe(x1, y1, x2, y2, duration_ms = 220) { this.send({ type: 'swipe', x1, y1, x2, y2, duration_ms }); }
     text(text) { this.send({ type: 'text', text }); }
     keyframe() { this.send({ type: 'keyframe' }); }
+
+    /**
+     * Long press at a display-normalized coordinate (0..1).
+     * @param {number} x display-normalized x 0..1
+     * @param {number} y display-normalized y 0..1
+     * @param {number} [durationMs] clamped to [300, 3000]
+     */
+    longPress(x, y, durationMs = 650) {
+      this.send({
+        type: 'long_press',
+        x: clamp01(x),
+        y: clamp01(y),
+        duration_ms: clamp(Math.round(durationMs), 300, 3000),
+      });
+    }
+
+    /**
+     * Scroll gesture at a display-normalized coordinate.
+     * @param {number} x display-normalized x 0..1
+     * @param {number} y display-normalized y 0..1
+     * @param {number} [dx] horizontal delta
+     * @param {number} [dy] vertical delta
+     */
+    scroll(x, y, dx = 0, dy = 0) {
+      this.send({ type: 'scroll', x, y, dx, dy });
+    }
+
+    /**
+     * Capture the current frame in display orientation (rotation already applied).
+     * @param {{maxEdge?:number, quality?:number, gray?:boolean}} [opts]
+     * @returns {Promise<{dataUrl:string,width:number,height:number,rotation:number,seq:number,gray:Uint8Array|null}>}
+     */
+    async snapshot(opts = {}) {
+      const st = this.state;
+      const cv = this.canvas;
+      if (!st.ready || cv.width <= 1 || cv.height <= 1) throw new Error('no frame');
+
+      const maxEdge = clamp(Math.round(opts.maxEdge ?? 1024), 1, 2048);
+      const rot = ((st.rotation % 360) + 360) % 360;
+      const swap = rot === 90 || rot === 270;
+      const srcW = cv.width, srcH = cv.height;
+      const dispW = swap ? srcH : srcW;
+      const dispH = swap ? srcW : srcH;
+      const scale = Math.min(1, maxEdge / Math.max(dispW, dispH));
+      const outW = Math.max(1, Math.round(dispW * scale));
+      const outH = Math.max(1, Math.round(dispH * scale));
+
+      const out = document.createElement('canvas');
+      out.width = outW; out.height = outH;
+      const octx = out.getContext('2d', { alpha: false });
+      this._drawDisplay(octx, cv, rot, outW, outH);
+
+      // JPEG quality ladder: stay under the 1.5MB hard budget, lowering quality on overflow.
+      let quality = clamp(Number(opts.quality ?? 0.72), 0.1, 1);
+      const ladder = [0.72, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1];
+      let dataUrl = out.toDataURL('image/jpeg', quality);
+      let bytes = Math.ceil(dataUrl.length * 3 / 4);
+      if (bytes > JPEG_BUDGET) {
+        for (const q of ladder) {
+          if (q >= quality) continue;
+          quality = q;
+          dataUrl = out.toDataURL('image/jpeg', quality);
+          bytes = Math.ceil(dataUrl.length * 3 / 4);
+          if (bytes <= JPEG_BUDGET) break;
+        }
+      }
+
+      let gray = null;
+      if (opts.gray) gray = this._extractGrayThumb(out, outW, outH);
+
+      return { dataUrl, width: outW, height: outH, rotation: rot, seq: st.seq, gray };
+    }
+
+    /**
+     * Lazily load the server's /ai.js module and build the AI controller for
+     * this element. The module is cached after the first successful load.
+     * @param {object} config PhoneBeamAI configuration (see PhoneBeamAIConfig)
+     * @returns {Promise<PhoneBeamAI>}
+     */
+    async createAI(config) {
+      if (!this._aiModule) {
+        if (!SERVER_ORIGIN) throw new Error('cannot derive server origin for /ai.js');
+        this._aiModule = await import(SERVER_ORIGIN + '/ai.js');
+      }
+      const host = this._makeHost();
+      return this._aiModule.createPhoneBeamAI(host, config);
+    }
 
     // ---- stream -----------------------------------------------------------------------
     _setOverlay(text) {
@@ -222,6 +325,7 @@
         if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; resized = true; }
         this.ctx.drawImage(frame, 0, 0);
         st.decoded++; this._decFps++;
+        st.seq++;
         st.lastFrameAt = performance.now();
         if (!st.ready) { st.ready = true; this._setOverlay(''); }
         if (resized) this._layout();
@@ -262,6 +366,81 @@
       cv.style.width = Math.max(1, Math.round(cv.width * scale)) + 'px';
       cv.style.height = Math.max(1, Math.round(cv.height * scale)) + 'px';
       cv.style.transform = rot || this.state.rotation ? 'rotate(' + this.state.rotation + 'deg)' : '';
+    }
+
+    // ---- host adapter helpers ---------------------------------------------------------
+    // Rotate the frame-oriented canvas onto a display-oriented destination, matching
+    // src/web/ai/frame.js geometry: translate to center, rotate by rotation, draw
+    // centered on the source.
+    _drawDisplay(octx, src, rotation, dstW, dstH) {
+      octx.fillStyle = '#000';
+      octx.fillRect(0, 0, dstW, dstH);
+      octx.save();
+      octx.translate(dstW / 2, dstH / 2);
+      octx.rotate((rotation * Math.PI) / 180);
+      octx.drawImage(src, -src.width / 2, -src.height / 2);
+      octx.restore();
+    }
+
+    // 96px longest-edge grayscale thumbnail from a display-oriented canvas.
+    _extractGrayThumb(source, srcW, srcH) {
+      const longEdge = 96;
+      const s = Math.min(1, longEdge / Math.max(srcW, srcH));
+      const tw = Math.max(1, Math.round(srcW * s));
+      const th = Math.max(1, Math.round(srcH * s));
+      const thumb = document.createElement('canvas');
+      thumb.width = tw; thumb.height = th;
+      const tctx = thumb.getContext('2d', { alpha: false });
+      tctx.drawImage(source, 0, 0, tw, th);
+      let data;
+      try { data = tctx.getImageData(0, 0, tw, th).data; } catch (_) { return null; }
+      const gray = new Uint8Array((tw * th));
+      for (let i = 0; i < gray.length; i++) {
+        gray[i] = Math.round(0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]);
+      }
+      return gray;
+    }
+
+    // Build the host interface consumed by the AI engine (contract §4.1).
+    _makeHost() {
+      const st = this.state;
+      const cv = this.canvas;
+      const self = this;
+      return {
+        getDeviceState() {
+          const cfg = st.config || {};
+          return {
+            platform: cfg.platform || '',
+            state: st.state,
+            ready: st.ready,
+            wsOpen: !!(st.ws && st.ws.readyState === 1),
+            rotation: st.rotation,
+            width: cv.width,
+            height: cv.height,
+            deviceName: cfg.device || cfg.deviceName || '',
+            hasFrame: st.ready && cv.width > 1 && cv.height > 1,
+          };
+        },
+        getFrameSeq() { return st.seq; },
+        async capture(opts = {}) {
+          const snap = await self.snapshot({ ...opts, gray: true });
+          return snap;
+        },
+        sendControl(msg) {
+          const ws = st.ws;
+          const ok = !!(ws && ws.readyState === 1);
+          if (ok) { try { ws.send(JSON.stringify(msg)); } catch (_) { return false; } }
+          return ok;
+        },
+        async fetchUiTree() {
+          if (!SERVER_ORIGIN) return null;
+          try {
+            const res = await fetch(SERVER_ORIGIN + '/ui-tree');
+            if (res.status === 204 || !res.ok) return null;
+            return await res.json();
+          } catch (_) { return null; }
+        },
+      };
     }
 
     _toNorm(clientX, clientY) {
