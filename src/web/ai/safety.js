@@ -4,7 +4,7 @@
  * Baseline: docs/AI_CONTROL_DEVELOPMENT.md §5.9; shared contract §2.2.
  */
 
-import { AI_KEY_NAMES } from './commands.js';
+import { AI_KEY_NAMES, AI_TYPE_MAX_CHARS, CONTROL_CHAR_RE } from './commands.js';
 
 export const CONFIRM_TIMEOUT_MS = 30000;
 
@@ -90,7 +90,9 @@ function confirm(reason, extra = {}) {
   return { verdict: 'confirm', reason, requiresConfirm: true, ...extra };
 }
 
-const ACTION_TYPES = new Set(['tap', 'long_press', 'swipe', 'scroll', 'type', 'key']);
+const ACTION_TYPES = new Set(['tap', 'long_press', 'swipe', 'scroll', 'type', 'key', 'pinch']);
+
+const in01Num = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
 
 /**
  * Re-validate parsed command shape (range/whitelist) before the gate rules.
@@ -106,14 +108,23 @@ function validateCommand(cmd) {
       const coords = cmd.type === 'swipe'
         ? [cmd.x1, cmd.y1, cmd.x2, cmd.y2]
         : [cmd.x, cmd.y];
-      if (!coords.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1)) {
+      if (!coords.every(in01Num)) {
         return 'coordinate-out-of-range';
       }
       return null;
     }
-    case 'type':
-      if (typeof cmd.text !== 'string' || cmd.text.length === 0 || cmd.text.length > 2000) return 'invalid-text';
+    case 'pinch': {
+      const coords = [cmd.cx, cmd.cy, cmd.r1, cmd.r2];
+      if (!coords.every(in01Num)) return 'coordinate-out-of-range';
+      if (typeof cmd.duration_ms !== 'number' || !Number.isFinite(cmd.duration_ms)) return 'invalid-text';
       return null;
+    }
+    case 'type': {
+      if (typeof cmd.text !== 'string' || cmd.text.length === 0) return 'invalid-text';
+      if (cmd.text.length > AI_TYPE_MAX_CHARS) return 'invalid-text';
+      if (CONTROL_CHAR_RE.test(cmd.text)) return 'control-character';
+      return null;
+    }
     case 'key':
       if (!AI_KEY_NAMES.includes(cmd.name)) return 'forbidden-key';
       return null;
@@ -170,9 +181,9 @@ export function evaluateSafety(cmd, ctx = {}) {
   // 3. Must-confirm rules.
   let decision = null;
 
-  if (cmd.type === 'type' && /[\n\r]/.test(cmd.text)) {
-    decision = confirm('multiline-type');
-  } else if (cmd.type === 'key' && cmd.name === 'enter' && ctx.prevCmdType === 'type') {
+  // §15.4.4: type text with newline / control characters is already denied by
+  // validateCommand; reaching here means the text is plain single-line input.
+  if (cmd.type === 'key' && cmd.name === 'enter' && ctx.prevCmdType === 'type') {
     decision = confirm('type-then-enter');
   } else {
     // Risk words: target label/text/description; type text itself is excluded
