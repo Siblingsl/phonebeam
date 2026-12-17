@@ -11,7 +11,9 @@
  */
 
 import { matchRiskWord } from './safety.js';
-import { describeCommand } from './commands.js';
+
+const resolveFetch = (deps = {}) =>
+  deps.fetch || (typeof globalThis !== 'undefined' ? globalThis.fetch : null);
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -288,7 +290,7 @@ export async function* streamPlanner(config, context = {}, deps = {}) {
     Authorization: `Bearer ${cfg.planner.apiKey || ''}`,
   };
 
-  const fetchImpl = deps.fetch || (typeof globalThis !== 'undefined' ? globalThis.fetch : null);
+  const fetchImpl = resolveFetch(deps);
   if (typeof fetchImpl !== 'function') throw sanitizeError('No fetch implementation available');
 
   let res;
@@ -417,7 +419,6 @@ export function parseUiElements(xml) {
       text: fields.text,
       contentDesc: fields.contentDesc,
       resourceId: fields.resourceId,
-      className: fields.className,
       role: roleFromClass(fields.className),
       clickable: fields.clickable,
       enabled: fields.enabled,
@@ -428,21 +429,13 @@ export function parseUiElements(xml) {
       label,
     });
   }
-  // Normalize centres/bounds against the UI tree's own coordinate space (the
-  // full-screen node spans the device display in pixels, e.g. [0,0][1080,2280]).
-  // This is independent of the scaled snapshot size.
+  // Normalize centres against the UI tree's own coordinate space (the full-screen
+  // node spans the device display in pixels, e.g. [0,0][1080,2280]).
   const treeW = out.reduce((m, el) => Math.max(m, el.bounds.x2), 0);
   const treeH = out.reduce((m, el) => Math.max(m, el.bounds.y2), 0);
   for (const el of out) {
     el.x = treeW > 0 ? clamp01(el.cx / treeW) : 0;
     el.y = treeH > 0 ? clamp01(el.cy / treeH) : 0;
-    el.nx1 = treeW > 0 ? clamp01(el.bounds.x1 / treeW) : 0;
-    el.ny1 = treeH > 0 ? clamp01(el.bounds.y1 / treeH) : 0;
-    el.nx2 = treeW > 0 ? clamp01(el.bounds.x2 / treeW) : 0;
-    el.ny2 = treeH > 0 ? clamp01(el.bounds.y2 / treeH) : 0;
-    const area = Math.max(0, el.bounds.x2 - el.bounds.x1) * Math.max(0, el.bounds.y2 - el.bounds.y1);
-    el.areaRatio = treeW > 0 && treeH > 0 ? area / (treeW * treeH) : 0;
-    el.important = Boolean(el.label) && (el.clickable || el.role === 'button' || el.role === 'switch' || el.role === 'textfield' || el.role === 'checkbox') && el.areaRatio >= 0.002;
   }
   return out;
 }
@@ -482,6 +475,13 @@ function roleWord(description) {
 
 const LOCATOR_THRESHOLD = 0.5;
 
+function tokenOverlap(label, desc) {
+  const tokens = desc.split(/[^a-z0-9一-龥]+/).filter(Boolean);
+  if (!tokens.length) return 0;
+  const hits = tokens.filter((t) => label.includes(t)).length;
+  return hits > 0 ? 0.5 + 0.3 * (hits / tokens.length) : 0;
+}
+
 function scoreElement(el, description) {
   const label = (el.label || '').toLowerCase();
   const desc = description.toLowerCase().trim();
@@ -489,17 +489,15 @@ function scoreElement(el, description) {
 
   let score;
   if (label === desc) {
-    // Prefer a visible text label over an identical accessibility content-desc: promotional
-    // cards/containers often put a short content-desc on a large card, while the real list
+    // Prefer a visible text label over an identical accessibility content-desc:
+    // cards often put a short content-desc on a large card, while the real list
     // item title is a TextView with the same text.
     const hasExactText = Boolean(el.text) && el.text.toLowerCase().trim() === desc;
     score = hasExactText ? 1.0 : 0.94;
   } else if (label.includes(desc) || desc.includes(label)) {
     score = 0.8;
   } else {
-    const tokens = desc.split(/[^a-z0-9一-龥]+/).filter(Boolean);
-    const hits = tokens.filter((t) => label.includes(t)).length;
-    score = tokens.length > 0 && hits > 0 ? 0.5 + 0.3 * (hits / tokens.length) : 0;
+    score = tokenOverlap(label, desc);
   }
 
   const wantedRole = roleWord(description);
@@ -660,7 +658,7 @@ export async function locateWithVision(config, input, deps = {}) {
     ];
 
     const url = `${vision.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-    const fetchImpl = deps.fetch || (typeof globalThis !== 'undefined' ? globalThis.fetch : null);
+    const fetchImpl = resolveFetch(deps);
     if (typeof fetchImpl !== 'function') return null;
 
     // Vision providers (especially free OpenAI-compatible endpoints) can return
@@ -708,7 +706,7 @@ export async function locateWithManina(config, input, deps = {}) {
     const description = input?.description;
     if (!manina.url || !image?.dataUrl || !description) return null;
 
-    const fetchImpl = deps.fetch || (typeof globalThis !== 'undefined' ? globalThis.fetch : null);
+    const fetchImpl = resolveFetch(deps);
     if (typeof fetchImpl !== 'function') return null;
 
     const headers = { 'Content-Type': 'application/json' };
@@ -837,22 +835,13 @@ function heuristicTarget(input = {}) {
     let score = 0;
     if (label === description) score = 1.0;
     else if (label.includes(description) || description.includes(label)) score = 0.8;
-    else {
-      const tokens = description.split(/[^a-z0-9一-龥]+/).filter(Boolean);
-      const hits = tokens.filter((t) => label.includes(t)).length;
-      if (tokens.length && hits > 0) score = 0.5 + 0.3 * (hits / tokens.length);
-    }
+    else score = tokenOverlap(label, description);
     if (score >= bestScore) {
       bestScore = score;
       best = i;
     }
   });
-  return {
-    kind: 'target',
-    index: best,
-    candidates,
-    source: 'heuristic',
-  };
+  return { kind: 'target', index: best, source: 'heuristic' };
 }
 
 function heuristicDecide(kind, input) {
@@ -908,7 +897,7 @@ export function createDecider(config, deps = {}) {
     const base = cfg.decider.baseUrl;
     if (!base) throw sanitizeError('Decider baseUrl is not configured');
     const url = `${base.replace(/\/+$/, '')}/chat/completions`;
-    const fetchImpl = deps.fetch || (typeof globalThis !== 'undefined' ? globalThis.fetch : null);
+    const fetchImpl = resolveFetch(deps);
     if (typeof fetchImpl !== 'function') throw sanitizeError('No fetch implementation available');
 
     const controller = new AbortController();
@@ -976,6 +965,3 @@ export function createDecider(config, deps = {}) {
 
   return { decide, heuristic: (kind, input) => heuristicDecide(kind, input) };
 }
-
-// Re-export for callers that summarize commands (contract §2.1 helper).
-export { describeCommand };
