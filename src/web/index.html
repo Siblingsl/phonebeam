@@ -399,6 +399,10 @@
     c.save();
     c.translate(dw / 2, dh / 2);
     c.rotate(rot * Math.PI / 180);
+    // Scale the full-resolution decoded canvas down to the requested snapshot
+    // size; without this the offscreen canvas keeps only a top-left crop.
+    const snapScale = Math.min(dw / sw, dh / sh);
+    c.scale(snapScale, snapScale);
     c.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
     c.restore();
 
