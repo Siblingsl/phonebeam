@@ -61,9 +61,10 @@ test('snapshot enforces display-orientation JPEG rules', () => {
   assert.match(embedSrc, /maxEdge\s*=\s*clamp\(Math\.round\(opts\.maxEdge \?\? 1024\)/);
   assert.match(embedSrc, /JPEG_BUDGET\s*=\s*1\.5 \* 1024 \* 1024/);
   assert.match(embedSrc, /throw new Error\('no frame'\)/);
-  // Rotated drawing: translate center, rotate, drawImage centered on source (frame.js geometry).
+  // Rotated drawing: translate center, rotate, scale source into destination, draw centered.
   assert.match(embedSrc, /octx\.translate\(dstW \/ 2, dstH \/ 2\)/);
   assert.match(embedSrc, /octx\.rotate\(\(rotation \* Math\.PI\) \/ 180\)/);
+  assert.match(embedSrc, /octx\.scale\(scale, scale\)/);
   assert.match(embedSrc, /octx\.drawImage\(src, -src\.width \/ 2, -src\.height \/ 2\)/);
 });
 
