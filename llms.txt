@@ -84,7 +84,7 @@ The AI control layer is optional, model-pluggable, and disabled by default. No m
 - `stop()`: cancel the run; aborts in-flight fetch, clears the pending command queue, sends no further `/ws` messages.
 - `findTap(description)` → `Promise<{ x, y, source } | null>`; `configure(config)`, `on(event, handler)` (events: `state | step | confirm | error | done`), `exportMetrics()`.
 - `state`: `idle | planning | acting | waiting | confirming | done | stopped | error`.
-- Config: `{ planner: { provider, baseUrl, apiKey, model, temperature?, maxTokens?, proxyUrl? }, locator: { provider, manina: { url, apiKey }, vision: { baseUrl, apiKey, model }, timeoutMs? }, decider: { provider, baseUrl, apiKey, model }, limits: { maxTurns, maxSeconds, maxCommandsPerTurn, waitAfterActionMs, maxConsecutiveNoChange }, mode, privacy?, onConfirm? }`.
+- Config: `{ planner: { provider, baseUrl, apiKey, model, temperature?, maxTokens?, proxyUrl? }, locator: { provider, manina: { url, apiKey }, vision: { baseUrl, apiKey, model, maxTokens? }, timeoutMs? }, decider: { provider, baseUrl, apiKey, model }, limits: { maxTurns, maxSeconds, maxCommandsPerTurn, waitAfterActionMs, maxConsecutiveNoChange }, mode, privacy?, onConfirm? }`.
 - Default limits: `maxTurns 8`, `maxSeconds 120`, `maxCommandsPerTurn 6`, `waitAfterActionMs 1500`, `maxConsecutiveNoChange 2`.
 - Safety: every action passes SafetyGate (`allow | confirm | deny`). Missing `onConfirm` in embedded mode means `confirm` degrades to `deny`. `dry-run` sends no device input. `power`/lock actions, password-field input, out-of-range coordinates, and post-stop queued commands are hard-denied. AI commands do not expose the `power` key.
 - AI engine version: `AI_VERSION = '1.0.0'`; TypeScript types in `npm/index.d.ts`.
