@@ -19,7 +19,7 @@ PhoneBeam 把 Android / iOS 采集会话、本地 HTTP + WebSocket 服务、浏�
 - **一体化独立单窗口**：深色渐变氛围底上居中放置圆角手机画面框（14px 圆角、细描边、柔和阴影），上下左右留白一致；窗口内部右侧悬浮一条 40px 宽的扁平胶囊控制栏，垂直居中、不贴边、不遮挡画面。控制栏包含：
   主页 / 返回 / 多任务 / 音量 ±（长按连续）/ 静音 / 电源 / 旋转 / 通知栏 / 快捷设置 / 软键盘 / 唤醒 / 粘贴 / 文本输入 / 截图 PNG / 全屏 / 关键帧 / 会话信息。
 - **内嵌到任何项目**：`<script src="…/embed.js">` + `<phone-beam>` 两行接入，或一行 `iframe`，或 npm 包在 Electron/Node 主进程一行 `startPhoneBeam('ios')`。
-- **极致体积**：release 单文件约 **3.0 MB**（本地实测 3,154,944 B；手写极简 HTTP/1.1 + WebSocket 服务，fat LTO + `opt-level="z"` + strip）；前端资源统一压缩到 `src/web/dist`，全部前端 107 KB、AI JS 58.2 KB（gzip 20.1 KB）。
+- **极致体积**：release 单文件约 **3.1 MB**（第 15 节最终本地构建 3,254,272 B；手写极简 HTTP/1.1 + WebSocket 服务，fat LTO + `opt-level="z"` + strip）；前端资源统一压缩到 `src/web/dist`，全部前端 150.6 KB、AI JS 97.2 KB（gzip 33.0 KB）。
 - **高帧率与低开销**：码流零转码直通，Chrome/Edge 硬件解码；Android 默认不设软件帧率上限（`--fps 0`，跟随设备刷新率，60 Hz 设备实测空闲 59.68 fps、AI 运行 59.80 fps，标准偏差约 0.6）；iOS 滑动实测约 56 fps，静止约 20 fps 属于系统待机节拍。独立窗口移除背景模糊与循环动画，AI 面板/确认条通过预留底部空间不遮挡画面。
 - **无需 Mac 开 iOS 开发者模式**：`phonebeam devmode reveal` 让 iPhone 的「开发者模式」开关显形，`enable` 请求开启并重启。
 
@@ -241,6 +241,9 @@ PhoneBeam 在投屏与手动反控之上，提供一个**可选、模型可插�
 - 面板支持单步操作（例如“点击登录按钮”）与多步任务（例如“打开设置，进入 WLAN”），含目标输入框、运行/停止、模式选择（确认 / 自动 / 演练 dry-run）、步骤日志与错误提示。
 - 首次打开显示隐私提示：AI 会把当前屏幕截图发送给所配置的模型服务，确认后继续；运行时面板持续显示当前 provider。
 - 运行中双击 `Esc`（800ms 内两次）立即停止任务；单次 `Esc` 仍保持原有“返回手机”行为。停止后清空待执行命令队列，不再发送任何设备输入。
+- 控制一致性（§15）：每个设备动作消费独立画面票据（3000ms 年龄、控制代次/画面代次/宽高校验、忽略顶部 5% 状态栏的灰度 MAD≥12 判定旧坐标、黑帧拒绝，单次使用）；停止/重连/手动点击 canvas、滚轮、键盘或文本输入会立即作废未执行票据；相同无效动作重复与 A→B→A→B 循环分别由 RepeatGuard/LoopGuard 拦截并反馈纠正提示。
+- 动作后等待稳定帧（新帧变化 + 320ms 静默窗，最长约 1500ms；超时不重放旧命令）。`find_tap` 会自动有限翻页（默认最多 5 次，底部/重访提前停止）；垂直滑动/滚动幅度受 ±0.245 限制并按时长公式执行（高级设置可关闭 `preciseScroll`）；`pinch CX CY R1 R2 [MS]` 在 Android 可用，iOS 会明确返回 unsupported；`type` 上限 128 UTF-16 code units 且拒绝换行/控制字符。
+- 高级设置（默认保持最小开销）：`annotate` 可选 `none | grid | som`（仅标注发给模型的副本，原图不改）；`findMaxScrolls` 0..10；`preciseScroll` 默认开；`memory.enabled`（按 App 本地布局记忆）与 `debugArtifacts.enabled`（步骤截图/树/指标调试产物）均默认关闭，关闭时接口返回 403 且零文件写入/零网络请求。
 - 独立版通过 `window.__phoneBeamBridge` 暴露同一控制器，可在浏览器控制台调试。
 
 ### 内嵌版 API（`embed.js` / `<phone-beam>`）
@@ -274,9 +277,11 @@ ai.stop();
 | 端点 | 方法 | 说明 |
 |---|---|---|
 | `/ai.js` | GET | AI 引擎入口 ES Module（`export * from './ai/entry.js'`），按需加载 |
-| `/ai/<name>.js` | GET | 白名单内的 AI ES 模块（entry / commands / stream-guard / frame / providers / safety / telemetry / engine / ui），非白名单返回 404 |
+| `/ai/<name>.js` | GET | 白名单内的 AI ES 模块（entry / commands / stream-guard / frame / providers / safety / telemetry / engine / ui / ticket / guards / settle / find / annotate / memory / debug-artifacts），非白名单返回 404 |
 | `/ai/settings` | GET | 返回当前 AI 配置；无配置时 `{ "configured": false }`，API Key 以掩码返回 |
 | `/ai/settings` | PUT | 保存配置（请求体 ≤ 64 KiB，同源校验、schema 校验）；Key 不写日志、不进 `/health`、不拼进错误信息 |
+| `/ai/memory` | GET/POST/PUT/DELETE | 按 App 的本地布局记忆（默认关闭；关闭时 403 零写入；设备 ID 盐值 hash 不落明文，记录 ≤128 KiB，revision/locked 冲突 409，敏感内容拒绝） |
+| `/ai/debug-artifacts` | POST | 步骤调试产物（默认关闭；关闭时 403 零目录；开启写 `%TEMP%/phonebeam-ai-debug/<runId>/`，文件名白名单、拒绝路径穿越/密钥文本，保留最近 10 次/≤50 MiB） |
 | `/ui-tree` | GET | Android 本地 UI 树（`uiautomator dump` + `cat` 单次往返，总超时 2500ms）；失败/超时/未解锁返回 204，iOS 返回 501 |
 
 ### Planner 配置与安全门
@@ -290,7 +295,7 @@ ai.stop();
 
 ### 默认不启用与隐私
 
-- AI 默认关闭：未配置模型时不新增定时器、截图编码或网络请求；`?embed=1` 零 AI 资源加载。
+- AI 默认关闭：未配置模型时不新增定时器、截图编码或网络请求；`?embed=1` 零 AI 资源加载。`memory.enabled` 与 `debugArtifacts.enabled` 默认关闭，关闭时对应 HTTP 接口直接 403 且不创建任何目录/文件；`annotate` 默认 `none` 不创建 canvas。
 - 只发送当前一帧（及必要时的 UI 文本），不发送历史图片串、不持续传屏；API Key 只发给用户配置的模型接口或 `proxyUrl`，不写日志、不进 `/health`、不通过 URL 参数传递。
 - `/ai/settings` 仅同源可访问，与 `/ws` 一样只绑定 `127.0.0.1`；首版不做云端任务存储、账号体系或远程公网暴露。
 
@@ -318,7 +323,7 @@ iPhone     ──USB───▶ DisplayService (HEVC) ───┘         ▲ 
 - **HTTP/WS 服务**：`src/server.rs` 为手写的极小实现（HTTP/1.1 解析、RFC6455 握手用内置 SHA-1、7/16/64 位帧长、掩码、分片、ping/pong/close，单帧上限 1 MB）。
 - **帧路径**：解码后的 AVCC/HVCC 样本只加 10 字节头，经 Hub 广播直写 TCP；`TCP_NODELAY` 开启，无转码、无重新封装。
 - **前端**：WebCodecs `VideoDecoder` + `optimizeForLatency`，`ctx.drawImage(frame, 0, 0)` 直接上屏；canvas 使用 `{ alpha: false, desynchronized: true }` 降低合成延迟。`?app=1` 为一体化独立窗口（氛围背景 + 圆角画面框 + 窗内悬浮胶囊控制栏），面板/确认条显示时动态为画面预留底部空间；控制栏与画面共用同一条 WebSocket，不增加额外连接或解码。帧率口径为“每秒解码帧数”，Android 静止 0 帧/解码 0 fps、iOS 静止约 20 fps 属于系统特性（并非卡顿），画面变化时两端均接近 60 fps。
-- **前端体积**：源文件保留在 `src/web/`（可读、Node 单测直接导入），`node scripts/minify-web.mjs` 用 esbuild 生成 `src/web/dist/` 并在 Rust 编译时内嵌；全部前端由 189,077 B 降至 107,008 B（-43.4%），其中 AI JS 由 118,415 B 降至 58,161 B（-50.9%，gzip 20,149 B）。文档 40 KiB 未压缩预算仍未达成（58,161 B），已在验收记录中明确列为剩余项。
+- **前端体积**：源文件保留在 `src/web/`（可读、Node 单测直接导入），`node scripts/minify-web.mjs` 用 esbuild 生成 `src/web/dist/` 并在 Rust 编译时内嵌；第 15 节新增 7 个 AI 模块后 dist 合计 150,586 B（index 40,396 B、embed 12,964 B、AI JS 16 模块 97,226 B，AI JS gzip 33,025 B）。40 KiB 未压缩预算仍未达成（97,226 B；gzip 33,025 B 在 40 KiB 内），已在 §17.3 如实记录。
 - **低延迟链路**：Android 默认 `--fps 0` 关闭软件帧率节流，避免 60 Hz 帧在 16.67 ms 边界被误丢；Android 视频 socket 使用 256 KiB 缓冲读取，N 长度转换单次扫描直写；服务端 WebSocket 视频帧以 vectored 写入避免每帧复制帧体，并对本地回环连接启用快速 ACK。
 - **iOS 输入**：HID 注入，返回=左边缘手势、多任务=双击 Home、滚轮=短滑动手势；只在参数集帧重解析 hvcC。
 - **开发者模式**：`src/devmode.rs` 通过 Apple AMFI 服务查询/触发；修复了原实现复用连接导致 `early eof` 的问题（每次请求新建 AMFI 连接）。
