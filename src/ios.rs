@@ -17,7 +17,7 @@ use zenlink_apple::{link, mirror, watch};
 use zenlink_core::nal::{hvcc_from_annexb, split_annexb};
 
 use crate::codec;
-use crate::session::{ControlMsg, DeviceEntry, Hub, StreamItem, VideoConfig};
+use crate::session::{gestures_for, ControlMsg, DeviceEntry, Hub, StreamItem, VideoConfig};
 
 pub struct SessionArgs {
     pub udid: String,
@@ -226,6 +226,7 @@ async fn run(
                                     height: h,
                                     description: codec::b64(&desc),
                                     rotation: video_hub.rotation.load(Ordering::Relaxed),
+                                    gestures: gestures_for("ios"),
                                 };
                                 video_hub.publish(StreamItem::Config(cfg));
                                 if let Some(tx) = ready_slot.take() {
@@ -405,6 +406,10 @@ async fn ios_input(
             hid.run(Cmd::Touch { contact: false, x: px, y: py }).await?;
             Ok(())
         }
+        // CoreDevice HID is single-contact: two-pointer pinch has no channel here. The error is
+        // published on the hub's error stream so the frontend can surface it instead of a silent
+        // no-op.
+        ControlMsg::Pinch { .. } => Err("pinch unsupported on iOS: CoreDevice HID is single-contact".to_string()),
         ControlMsg::Keyframe => {
             key.store(true, Ordering::Relaxed);
             Ok(())
