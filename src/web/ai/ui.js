@@ -239,12 +239,6 @@ export async function mountStandalonePanel(bridge, opts = {}) {
   // AI engine wiring
   // -------------------------------------------------------------------------
 
-  function resultText(res) {
-    if (!res) return '';
-    if (typeof res === 'string') return res;
-    return res.reason || res.status || '';
-  }
-
   function wireAI(ai) {
     const on = (event, handler) => {
       if (ai && typeof ai.on === 'function') {
