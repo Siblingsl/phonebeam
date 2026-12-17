@@ -4,7 +4,7 @@
  * Baseline: docs/AI_CONTROL_DEVELOPMENT.md §5.9; shared contract §2.2.
  */
 
-import { isActionCommand, AI_KEY_NAMES } from './commands.js';
+import { AI_KEY_NAMES } from './commands.js';
 
 export const CONFIRM_TIMEOUT_MS = 30000;
 
@@ -224,5 +224,3 @@ export function evaluateSafety(cmd, ctx = {}) {
 
   return { verdict: 'allow', reason: 'ok' };
 }
-
-export { isActionCommand };
