@@ -12,7 +12,7 @@
 //! Everything here is portable std Rust. The packets are raw `MediaCodec`
 //! output (Annex B for H.264/H.265); the app converts them for its decoder.
 
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -160,6 +160,10 @@ impl<R: Read> VideoReader<R> {
 
     pub fn into_inner(self) -> R {
         self.r
+    }
+
+    pub fn inner_ref(&self) -> &R {
+        &self.r
     }
 }
 
@@ -345,10 +349,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// session ends the server.
 pub struct Mirror {
     pub device_name: String,
-    pub video: VideoReader<TcpStream>,
+    /// Buffered: one syscall fetches the packet header and payload together.
+    pub video: VideoReader<BufReader<TcpStream>>,
     /// Raw PCM packets; `None` when audio was not asked for, or the device
     /// disabled it (video-only fallback).
-    pub audio: Option<VideoReader<TcpStream>>,
+    pub audio: Option<VideoReader<BufReader<TcpStream>>>,
     /// Write end of the control socket (`None` without `control`).
     pub control: Option<TcpStream>,
     pub session: Session,
@@ -444,7 +449,7 @@ impl Mirror {
         let mut it = sockets.into_iter();
         let mut video = it.next().expect("one socket");
         let device_name = read_device_meta(&mut video)?;
-        let video = VideoReader::new(video)?;
+        let video = VideoReader::new(BufReader::with_capacity(256 * 1024, video))?;
         let audio = match opts.audio {
             // No sound is better than no picture: a failed audio socket only loses the sound.
             true => open_audio(it.next().expect("audio socket")).unwrap_or_else(|e| {
@@ -552,13 +557,13 @@ impl Drop for Session {
 /// Reads the audio codec id. A device that cannot capture sound (Android 10
 /// or older, or capture refused) disables the stream: mirroring goes on
 /// without sound.
-fn open_audio(s: TcpStream) -> io::Result<Option<VideoReader<TcpStream>>> {
+fn open_audio(s: TcpStream) -> io::Result<Option<VideoReader<BufReader<TcpStream>>>> {
     // The server writes the id once its capture is set up.
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let r = VideoReader::new(s)?;
+    let r = VideoReader::new(BufReader::with_capacity(64 * 1024, s))?;
     match r.codec {
         CODEC_RAW => {
-            r.r.set_read_timeout(None)?;
+            r.r.get_ref().set_read_timeout(None)?;
             Ok(Some(r))
         }
         STREAM_DISABLED => {
