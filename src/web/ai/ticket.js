@@ -6,8 +6,11 @@
  *
  * A FrameTicket is a single-use snapshot of the screen at planning time.
  * Before a control action is dispatched, the ticket is validated against the
- * current frame: age, control epoch, frame generation, size, black-frame and
- * grayscale thumbnail MAD (top 5% status bar excluded).
+ * current frame: control epoch, frame generation, size, black-frame, grayscale
+ * thumbnail MAD (top 5% status bar excluded) and age. An expired ticket may be
+ * refreshed by the engine only when `refreshUnchanged` is set, every other
+ * check passes and MAD proves the fresh frame is unchanged; it is still spent
+ * and never replayed.
  *
  * Integration notes for frame.js / engine.js:
  *   - Call `manager.setCurrentFrame(frame)` on every fresh decoded frame;
@@ -318,11 +321,19 @@ export class FrameTicketManager {
    * ticket that succeeds, is rejected or times out can never be consumed again.
    *
    * @param {object} ticket ticket produced by {@link issue}
-   * @param {{now?:number, frame?:object}} [ctx] current frame; defaults to the
-   *        frame bound via {@link setCurrentFrame}
-   * @returns {{ok:boolean, reason:string|null, ticket:object, mad:number}}
+   * @param {{now?:number, frame?:object, refreshUnchanged?:boolean}} [ctx]
+   *        current frame; defaults to the frame bound via {@link setCurrentFrame}.
+   *        `refreshUnchanged` (default false) lets an expired ticket pass only
+   *        when every non-age check still holds and the fresh frame's thumbnail
+   *        is unchanged (MAD below threshold); epoch / generation / size /
+   *        black-frame / MAD failures are still rejected normally. The old
+   *        ticket is spent either way and never replayed.
+   * @returns {{ok:boolean, reason:string|null, ticket:object, mad:number,
+   *            refreshed?:boolean}}
    *          `ok === true` only when every check passes; `reason` is one of
-   *          {@link REASON} on rejection.
+   *          {@link REASON} on rejection. `refreshed === true` indicates the
+   *          age limit was the only failed check and an unchanged fresh frame
+   *          allowed the caller to mint a new single-use ticket.
    */
   validateAndConsume(ticket, ctx = {}) {
     if (!ticket || typeof ticket !== 'object') {
@@ -335,6 +346,7 @@ export class FrameTicketManager {
 
     const frame = ctx.frame ?? this._currentFrame;
     const now = ctx.now ?? this._now();
+    const refreshUnchanged = ctx.refreshUnchanged === true;
 
     const reject = (reason, mad = 0) => {
       this._spend(ticket);
@@ -347,7 +359,8 @@ export class FrameTicketManager {
     }
 
     if (!hasImage(frame)) return reject(REASON.NO_FRAME);
-    if (now - ticket.capturedAt > this._maxAgeMs) return reject(REASON.EXPIRED);
+    // Security checks come before the age check: a slow model must never turn
+    // an epoch/generation/size/black/screen-change failure into a ticket refresh.
     if (ticket.controlEpoch !== this._epoch) return reject(REASON.EPOCH_CHANGED);
     if (ticket.frameGeneration !== this._generation) return reject(REASON.GENERATION_CHANGED);
     if (ticket.width !== frame.width || ticket.height !== frame.height) {
@@ -358,13 +371,21 @@ export class FrameTicketManager {
     if (isBlackFrame(curThumb.data)) return reject(REASON.BLACK_FRAME);
 
     let mad = 0;
-    if (
+    const comparable = Boolean(
       ticket.gray && ticket.gray.length && curThumb.data.length &&
       ticket.thumbWidth === curThumb.width && ticket.thumbHeight === curThumb.height
-    ) {
-      mad = computeMAD(ticket.gray, curThumb.data);
-    }
+    );
+    if (comparable) mad = computeMAD(ticket.gray, curThumb.data);
+    const expired = now - ticket.capturedAt > this._maxAgeMs;
+
     if (mad >= this._madThreshold) return reject(REASON.STALE_COORDINATES, mad);
+    if (expired && refreshUnchanged) {
+      // No comparable thumbnail means "unchanged" cannot be proven; fail closed.
+      if (!comparable) return reject(REASON.STALE_COORDINATES, mad);
+      this._spend(ticket);
+      return { ok: true, ticket, mad, refreshed: true };
+    }
+    if (expired) return reject(REASON.EXPIRED);
 
     this._spend(ticket);
     return { ok: true, ticket, mad };
