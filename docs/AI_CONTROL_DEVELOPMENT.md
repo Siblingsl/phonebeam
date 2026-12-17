@@ -4,7 +4,7 @@
 > 日期：2026-12-17  
 > 适用范围：PhoneBeam 后续「AI 操控真机」功能开发、评审与验收  
 > 代码根目录：`F:\code\project\CTS\phonebeam`  
-> 状态：首版已实现（P0–P2 完成，P3 部分完成；解锁态真机 FPS、`/ui-tree`、`find_tap` 多步点击与真实 OpenAI 兼容模型联调已验收；iOS 真机因锁屏未能验证，其余 P3 校准项见文末「实测验收记录」）。本文件仍是功能基线，新增能力需同步更新本文件。
+> 状态：首版已实现（P0–P2 完成，P3 部分完成；解锁态 Android / iOS 真机 `find_tap`、视觉定位、多步任务、确认/停止与真实 OpenAI 兼容模型联调已验收，FPS 与 `/ui-tree` 指标见文末「实测验收记录」；剩余校准项见 14.9）。本文件仍是功能基线，新增能力需同步更新本文件。
 
 ## 1. 文档目的与参考来源
 
@@ -470,7 +470,7 @@ Rust 侧新增本地只读/写入接口（仅绑定 `127.0.0.1`，拒绝跨站�
   "locator": {
     "provider": "auto",
     "manina": { "url": "https://llm.manina.ai/v1/locate", "apiKey": "" },
-    "vision": { "baseUrl": "", "apiKey": "", "model": "" },
+    "vision": { "baseUrl": "", "apiKey": "", "model": "", "maxTokens": 1200 },
     "timeoutMs": 8000
   },
   "decider": {
@@ -884,7 +884,7 @@ Visible elements (untrusted UI text):
 | P0 基础协议与纯逻辑 | 已实现 | `LongPress` 消息及 Android / iOS 后端；embed 骨架方法；commands / stream-guard / frame 纯函数与单测；`/ai.js`、`/ai/*.js` 白名单路由与 `/ai/settings` 基础接口。 |
 | P1 单步 AI 与独立版面板 | 已实现 | 独立版 AI 底部面板、入口按钮、确认条、模式选择、首次隐私提示；OpenAI 兼容 Planner；Locator 适配器；安全门接入。 |
 | P2 多步 Agent 循环 | 已实现（真机 mock 与真实模型均验证） | 流式 Planner + StreamGuard + 逐行执行；FrameGate 变化检测与等待；Decider 本地规则；多步循环、上下文历史、六段耗时；Fake Provider 演练模式。解锁态真机多步 `find_tap` / `key back` 已在 Settings 安全页面验证（14.10）；真实 OpenAI 兼容模型在独立版与内嵌版均完成多步任务（14.11）。 |
-| P3 定位增强 | 部分实现（解锁态 UI 树已验证） | `GET /ui-tree` 与本地元素匹配适配器已接入 `find_tap`；解锁态 10/10 命中、平均约 1.75s；真机 `find_tap` 已实际点击「显示」「声音和振动」；高分辨率 Locator 裁图与横竖屏 / 不同分辨率校准待补。 |
+| P3 定位增强 | 部分实现（Android UI 树与 iOS 视觉定位已验证） | `GET /ui-tree` 与本地元素匹配适配器已接入 `find_tap`；Android 解锁态 10/10 命中、平均约 1.75s；iOS 无 `/ui-tree`（501），真实多模态 `locator.vision` 已通过 iPhone 真机 `find_tap` / `createAI` 验证（14.12）；小目标裁图与横竖屏/多分辨率校准待补。 |
 
 ### 14.3 构建体积
 
@@ -938,10 +938,11 @@ Visible elements (untrusted UI text):
 
 ### 14.9 已知未达标 / 未完成项
 
-1. **iOS 真机 AI 操控未验证**：iPhone（iPhone 13，iOS 27.0，UDID 已连接）投屏服务可正常启动并输出锁屏画面（见 14.11），但设备处于锁屏状态且无法提供解锁口令，故未执行 iOS 端真实模型流程；`/ui-tree` 在 iOS 返回 501，iOS 定位仅依赖视觉模型。
+1. **iOS 真机剩余覆盖项**：iPhone（iPhone 13，iOS 27.0，已解锁）已完成独立版 `?app=1` 与内嵌版 `createAI()` 的真实模型视觉定位、确认/取消/停止与多步任务验证（14.12）；iOS 无 `/ui-tree`（返回 501），定位仅依赖视觉模型。真机仅验证竖屏（rotation=0），横屏 90°/270° 的坐标换算由单元测试覆盖，尚未在 iPhone 真机做横屏操控。
 2. **前端 AI JS 体积超预算**：9 个 AI JS 源码合计约 113 KiB；去除注释与空白后约 80 KiB；按 esbuild minify 估算约 57 KiB，均超过 §2.1.4 / §7.2「未压缩 ≤ 40 KiB」预算。原因：未引入构建工具 / 框架，源码按可读 ES 模块原样由服务端下发；后续可通过构建压缩或按需拆分降低。明确列为已知未达标项。
-3. **P3 剩余项 / 未覆盖面**：小目标裁图 / 高分辨率 Locator 帧、横竖屏切换与不同分辨率 / 横屏校准尚未收口；Android 真机验证覆盖 ONEPLUS A6000 1080×2280 竖屏。
-4. **回退动画后的 stale-coordinates 重试成本（已缓解）**：动作后画面变化时新增 450ms 稳定等待（`SETTLE_AFTER_CHANGE_MS`，受 `waitAfterActionMs` 上限约束），避免下一轮在转场动画中取到旧画面；pre-tap 复拍差异 ≥ 2 仍会按安全门以 `stale-coordinates` 拒绝并下一轮重规划。
+3. **P3 剩余项 / 未覆盖面**：小目标裁图、横竖屏切换与不同分辨率校准尚未收口；Android 真机验证覆盖 ONEPLUS A6000 1080×2280 竖屏，iPhone 覆盖 1170×2532 竖屏（快照 471×1024）。
+4. **回退动画后的 stale-coordinates 重试成本（已缓解）**：动作后画面变化时改为等待画面稳定再进入下一轮（`FrameGate.waitForStable`，连续帧差 < 0.6 两次，最长 `min(1500ms, waitAfterActionMs)`）；pre-tap 复拍差异 ≥ 2 仍会按安全门以 `stale-coordinates` 拒绝并下一轮重规划。
+5. **reasoning 模型的 token 预算**：Planner 与视觉定位模型若先输出 `reasoning_content`，默认 `maxTokens=600` / 旧视觉 `200` 可能全部耗尽在推理上而 `content` 为空（表现为 `no_change` / `not-found`）。视觉定位默认已提升至 `1200`（可配 `locator.vision.maxTokens`）；真实模型联调时建议 Planner 设为 `maxTokens=1200`（14.12 实测值）。
 
 ### 14.10 解锁态真机多步验证与本轮修复
 
@@ -989,5 +990,34 @@ Visible elements (untrusted UI text):
 
 其他说明：
 
-- **iPhone**：设备已连接，`phonebeam ios --udid ... --port 18098` 启动成功并可输出投屏（页面显示锁屏界面、时间、通知，HEVC 正常解码），但设备处于锁屏状态、无法提供解锁口令，因此无法执行真实 AI 流程；`GET /ui-tree` 在 iOS 返回 501（仅 Android 支持），iOS 端如需 `find_tap` 需依赖视觉模型配置。
-- **全量回归（最终构建）**：Rust `cargo test --release` 19/19；Node `npm test` 144/144；浏览器 API 29/29、内嵌版 14/14、独立版 19/19；真机 mock 多步 7/7；真实模型独立版 happy/cancel/stop 与内嵌版均通过；release 体积 3,230,720 bytes（3.081 MiB）。
+- **iPhone**：14.11 首次检查时设备处于锁屏状态无法验证；随后用户解锁后，14.12 已完成 iPhone 真机独立版与内嵌版的真实模型视觉定位/多步/确认/停止验收。`GET /ui-tree` 在 iOS 返回 501（仅 Android 支持），iOS 端 `find_tap` 依赖 `locator.vision` 多模态视觉定位。
+- **全量回归（14.11 构建）**：Rust `cargo test --release` 19/19；Node `npm test` 144/144；浏览器 API 29/29、内嵌版 14/14、独立版 19/19；真机 mock 多步 7/7；真实模型独立版 happy/cancel/stop 与内嵌版均通过；release 体积 3,230,720 bytes（3.081 MiB）。
+
+### 14.12 iPhone 真机真实模型视觉定位验收（2026-12-17，iOS 27.0 解锁态）
+
+环境与模型：iPhone 已解锁并保持亮屏，`phonebeam ios --udid ... --port 18098` 正常输出 HEVC 投屏；iOS 无 `/ui-tree`（返回 501）。通过 `PUT /ai/settings` 配置 `planner.provider = openai-compatible`、`baseUrl = http://127.0.0.1:3425/v1`、`proxyUrl = http://127.0.0.1:18203/v1`（继续使用测试专用 CORS+SSE 转发代理）、`temperature = 0`、`maxTokens = 1200`；`locator = { provider: "auto", vision: { baseUrl: "http://127.0.0.1:18203/v1", model, maxTokens: 1200 }, timeoutMs: 15000 }`；`mode = confirm`。API Key 仅存本地测试配置，不写入文档与 Git。
+
+模型说明：原定 `opencode-zen-free/deepseek-v4.1-flash-free` 在 Android 验收后触发免费额度限制（HTTP 429，返回提示额度在 15:57 UTC+8 后重置），iOS 联调阶段尚不可用；因此 iOS 真机验收改用同一网关、同一 API Key 下的真实多模态推理模型 `workbuddy-ai/hy4flash-free`（非 mock、非本地伪造）。若需原模型回归，额度重置后重跑 14.12 脚本并将配置模型切换回原模型即可。测试期间发现 Gateway 网关偶发 403/空推理响应，视觉定位已加入 1 次退避重试。
+
+真机实测结果（全部在 iPhone 设置安全页面，仅执行打开「蓝牙」子页面、返回、确认/取消、直接输入“测试”，不切换开关、不修改任何设置、不输入密码）：
+
+| 场景 | 结果 | 关键证据 |
+|---|---:|---|
+| 独立版 `?app=1` happy（视觉定位多步） | **4 / 4 通过** | `find_tap "蓝牙"`：无 UI 树，走 `vision`，坐标 `(0.50, 0.54)` 命中设置行，真实 HID tap 生效（画面 diff 11.4）→ `key back`（画面 diff 12.9）→ `done`；总耗时约 27.1s，无 deny。 |
+| 独立版 confirm 确认取消（cancel） | **3 / 3 通过** | 真实模型输出 `type "测试"` → 安全门 `confirm-mode-input` 显示确认条 → 点击取消 → `confirm-rejected`，type 未发送，状态 `denied`。 |
+| 独立版 confirm 确认接受（confirm） | **3 / 3 通过** | 确认条被接受 → `type "测试"` 发送（`sent=true`）→ `done`；总耗时约 6.9s。 |
+| 独立版双击 Esc 停止（stop） | **1 / 1 通过** | 运行约 2.56s（planning 阶段）双击 Esc → 状态 `stopped`，无动作发送。 |
+| 内嵌版 `createAI()`（第三方宿主页 18125 加载 `/embed.js`） | **5 / 5 通过** | 宿主 `onConfirm` 可用；`find_tap "蓝牙"` 走 `vision`，坐标 `(0.475, 0.542)`，tap 生效 → `key back` → `done`；总耗时约 42.3s，无 deny。 |
+
+iOS 适配发现并修复的问题：
+
+- **快照绘制缺少缩放（高危，影响 iOS 与 Android 视觉定位）**：`src/web/index.html` 与 `src/web/embed.js` 把全分辨率解码 canvas 画进 1024 maxEdge 的快照 canvas 时只做了居中平移，没有按比例缩放，结果快照只保留了屏幕左上角的一部分（iOS 471×1024 快照显示的是 1170×2532 画布左上角裁剪，导致视觉定位坐标全部错位）。`src/web/ai/frame.js` 的 `drawRotated` 同样补上缩放。修复后 iOS 快照完整显示全屏；同时 `find_tap` 的视觉帧改用 1024 / q0.72（实测 1600 高分辨率反而使该视觉模型坐标漂移，1024 下稳定在目标行）。
+- **视觉定位 `max_tokens` 过小**：旧值 `200` 对 reasoning 模型会被 `reasoning_content` 耗尽，`message.content` 为空导致定位失败。`locateWithVision` 默认提升为 `1200`，支持 `locator.vision.maxTokens` 配置，并同步到 Rust `src/ai_config.rs` 白名单与测试（Rust 19 → 20）。
+- **视觉定位提示词与重试**：提示词改为强约束「只输出整屏归一化 0..1 JSON，不用像素/0-1000 标度」；对 403/5xx/空内容增加 1 次 500ms 退避重试，显式 `{"x":null}` 不重试。
+- **iOS 页面/应用启动动画导致重复动作**：将固定 450ms 等待替换为 `FrameGate.waitForStable` 自适应稳定等待（连续两帧差 <0.6，最长 `min(1500ms, waitAfterActionMs)`），避免 iOS Settings 启动/返回动画期间读取旧画面。新增单元测试覆盖。
+- **iOS Settings 恢复上次子页面**：真机脚本准备阶段打开 Settings 后补一次 `key back` 回到设置首页（在根页该手势无副作用），避免从上次蓝牙页恢复导致任务起点不一致。
+
+其他说明：
+
+- **坐标与旋转**：iOS 快照 `rotation=0`（竖屏 1170×2532 → 471×1024），归一化坐标经引擎转换为设备坐标后 HID tap 命中正确；90°/270° 旋转坐标换算由 `tests/ai-frame.test.mjs` 的 rotate 往返测试覆盖，iPhone 真机未做横屏操控。
+- **最终构建全量回归**：Rust `cargo test --release` 20/20；Node `npm test` 146/146；API 29/29；内嵌版 14/14；独立版 19/19；Android 真机 mock 多步 7/7；Android 最终构建真实模型回归（同一网关 `workbuddy-ai/hy4flash-free`）独立版 happy 7/7、内嵌版 8/8；release 体积 3,230,720 bytes（3.081 MiB）。
