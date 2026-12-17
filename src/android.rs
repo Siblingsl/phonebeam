@@ -35,7 +35,7 @@ pub struct SessionArgs {
     pub max_fps: u32,
 }
 
-fn find_adb() -> Option<PathBuf> {
+pub(crate) fn find_adb() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ADB") {
         let p = PathBuf::from(p);
         if p.is_file() {
@@ -426,6 +426,15 @@ fn apply_input(
                     buttons: 0,
                 }],
             )
+        }
+        ControlMsg::LongPress { x, y, duration_ms } => {
+            if w16 == 0 || h16 == 0 {
+                return Ok(());
+            }
+            let dur = duration_ms.clamp(300, 3000);
+            write_control(ctl, &[touch(control::ACTION_DOWN, at(x, y), 1.0)])?;
+            std::thread::sleep(Duration::from_millis(dur));
+            write_control(ctl, &[touch(control::ACTION_UP, at(x, y), 0.0)])
         }
         ControlMsg::Keyframe => write_control(ctl, &[Control::ResetVideo]),
         ControlMsg::Ping => Ok(()),
