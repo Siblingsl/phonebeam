@@ -49,11 +49,11 @@
       this.state = {
         ws: null, decoder: null, config: null, rotation: 0, state: 'connecting', ready: false,
         frames: 0, decoded: 0, fps: 0, recvFps: 0, idle: true, intervalMs: 0, jitterMs: 0, error: null, lastFrameAt: 0,
-        seq: 0,
+        seq: 0, frameGeneration: 0, manualInputSeq: 0,
       };
       this._needKey = true; this._lastTs = 0; this._decFps = 0; this._recvFps = 0;
       this._prevFrameAt = 0; this._gapSum = 0; this._gapSq = 0; this._gapN = 0;
-      this._ptr = null; this._retry = null; this._aiModule = null;
+      this._ptr = null; this._retry = null; this._aiModule = null; this._ai = null;
       this._onFrame = (f) => this._videoFrame(f);
 
       const cv = this.canvas;
@@ -119,8 +119,15 @@
     get status() { return this.state; }
     get wsUrl() { return this.getAttribute('ws') || DEFAULT_WS; }
     send(obj) {
+      this._notifyManualInput();
       const ws = this.state.ws;
       if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+    }
+    _notifyManualInput() {
+      this.state.manualInputSeq++;
+      if (this._ai && typeof this._ai.markManualInput === 'function') {
+        try { this._ai.markManualInput(); } catch (_) {}
+      }
     }
     key(name) { this.send({ type: 'key', name }); }
     tap(x, y) { this.send({ type: 'tap', x, y }); }
@@ -194,10 +201,19 @@
         }
       }
 
-      let gray = null;
-      if (opts.gray) gray = this._extractGrayThumb(out, outW, outH);
+      let gray = null, grayWidth = null, grayHeight = null, ticket = null;
+      if (opts.gray) {
+        // Same grabThumb path as getLatestFrame => static-screen fingerprints are identical.
+        const g = this._grabThumb(0);
+        if (g) { gray = g.gray; grayWidth = g.width; grayHeight = g.height; }
+        ticket = this._grabThumb(0.05);
+      }
 
-      return { dataUrl, width: outW, height: outH, rotation: rot, seq: st.seq, gray };
+      return {
+        dataUrl, width: outW, height: outH, rotation: rot, seq: st.seq,
+        gray, grayWidth, grayHeight, ticket,
+        timestamp: performance.now(), frameGeneration: st.frameGeneration,
+      };
     }
 
     /**
@@ -215,7 +231,9 @@
       if (config && typeof config.onConfirm === 'function') {
         host.requestConfirm = (summary, cmd, ctx) => config.onConfirm(summary, cmd, ctx);
       }
-      return this._aiModule.createPhoneBeamAI(host, config);
+      const ai = await this._aiModule.createPhoneBeamAI(host, config);
+      this._ai = ai;
+      return ai;
     }
 
     // ---- stream -----------------------------------------------------------------------
@@ -225,6 +243,7 @@
 
     _close() {
       const st = this.state;
+      st.frameGeneration++;
       if (st.ws) { try { st.ws.onclose = null; st.ws.close(); } catch (_) {} st.ws = null; }
       if (st.decoder) { try { st.decoder.close(); } catch (_) {} st.decoder = null; }
       st.ready = false;
@@ -248,6 +267,10 @@
       ws.onclose = () => {
         if (this.state.ws !== ws) return;
         this.state.ws = null;
+        this.state.frameGeneration++;
+        if (this._ai && typeof this._ai.rotateEpoch === 'function') {
+          try { this._ai.rotateEpoch('reconnect'); } catch (_) {}
+        }
         this.state.state = 'connecting';
         if (!this.state.ready) this._setOverlay('连接断开，正在重连…');
         this._retry = setTimeout(() => this._connect(), 1000);
@@ -263,6 +286,7 @@
         case 'config':
           st.config = msg;
           st.rotation = ((msg.rotation || 0) % 360 + 360) % 360;
+          st.frameGeneration++;
           st.error = null;
           st.state = 'streaming';
           this._configure(msg);
@@ -270,12 +294,18 @@
           this.dispatchEvent(new CustomEvent('ready', { detail: msg }));
           break;
         case 'size':
-          if (st.config) { st.config.width = msg.width; st.config.height = msg.height; this._layout(); }
+          if (st.config) {
+            if (st.config.width !== msg.width || st.config.height !== msg.height) st.frameGeneration++;
+            st.config.width = msg.width; st.config.height = msg.height; this._layout();
+          }
           break;
-        case 'rotation':
-          st.rotation = ((msg.degrees || 0) % 360 + 360) % 360;
+        case 'rotation': {
+          const nr = ((msg.degrees || 0) % 360 + 360) % 360;
+          if (nr !== st.rotation) st.frameGeneration++;
+          st.rotation = nr;
           this._layout();
           break;
+        }
         case 'status':
           if (msg.state) st.state = msg.state;
           break;
@@ -423,7 +453,44 @@
       for (let i = 0; i < gray.length; i++) {
         gray[i] = Math.round(0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]);
       }
-      return gray;
+      return { gray, width: tw, height: th };
+    }
+
+    // Lightweight display-oriented thumbnail of the current canvas; ignoreTop crops
+    // the status bar for frame tickets. Used by getLatestFrame without JPEG encode.
+    _grabThumb(ignoreTop) {
+      const st = this.state;
+      const cv = this.canvas;
+      if (!st.ready || cv.width <= 1 || cv.height <= 1) return null;
+      const rot = ((st.rotation % 360) + 360) % 360;
+      const swap = rot === 90 || rot === 270;
+      const dispW = swap ? cv.height : cv.width;
+      const dispH = swap ? cv.width : cv.height;
+      const s = Math.min(1, 96 / Math.max(dispW, dispH));
+      const tw = Math.max(1, Math.round(dispW * s));
+      const th = Math.max(1, Math.round(dispH * s));
+      const full = document.createElement('canvas');
+      full.width = tw; full.height = th;
+      const fctx = full.getContext('2d', { alpha: false });
+      this._drawDisplay(fctx, cv, rot, tw, th);
+      const top = Math.min(th - 1, Math.max(0, Math.floor((ignoreTop || 0) * th)));
+      const ch = Math.max(1, th - top);
+      let src = full;
+      if (top > 0) {
+        src = document.createElement('canvas');
+        src.width = tw; src.height = ch;
+        src.getContext('2d').drawImage(full, 0, -top);
+      }
+      let data;
+      try { data = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, tw, ch).data; }
+      catch (_) { return null; }
+      const gray = new Uint8Array(tw * ch);
+      for (let i = 0; i < gray.length; i++) {
+        gray[i] = Math.round(0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]);
+      }
+      full.width = 1; full.height = 1;
+      if (src !== full) { src.width = 1; src.height = 1; }
+      return { gray, width: tw, height: ch };
     }
 
     // Build the host interface consumed by the AI engine (contract §4.1).
@@ -444,9 +511,19 @@
             height: cv.height,
             deviceName: cfg.device || cfg.deviceName || '',
             hasFrame: st.ready && cv.width > 1 && cv.height > 1,
+            gestures: cfg.gestures || undefined,
           };
         },
         getFrameSeq() { return st.seq; },
+        getFrameGeneration() { return st.frameGeneration; },
+        getLatestFrame() {
+          const t = self._grabThumb(0);
+          if (!t) return null;
+          return {
+            seq: st.seq, timestamp: performance.now(), width: t.width, height: t.height,
+            gray: t.gray, frameGeneration: st.frameGeneration,
+          };
+        },
         async capture(opts = {}) {
           const snap = await self.snapshot({ ...opts, gray: true });
           return snap;
@@ -464,6 +541,11 @@
             if (res.status === 204 || !res.ok) return null;
             return await res.text();
           } catch (_) { return null; }
+        },
+        fetch: (url, opts) => {
+          const u = /^https?:/i.test(String(url)) || !SERVER_ORIGIN ? url : SERVER_ORIGIN + url;
+          const fx = globalThis['fetch'];
+          return fx.call(globalThis, u, opts);
         },
       };
     }
