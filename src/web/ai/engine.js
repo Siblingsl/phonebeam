@@ -36,6 +36,9 @@ import {
 
 const clamp01 = (v) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
 
+// Post-change visual settle delay (capped by limits.waitAfterActionMs).
+const SETTLE_AFTER_CHANGE_MS = 450;
+
 const STATES = new Set([
   'idle', 'planning', 'acting', 'waiting', 'confirming',
   'done', 'stopped', 'error',
@@ -737,6 +740,13 @@ export class PhoneBeamAI {
       timedOut = wait.timedOut;
       diff = wait.diff || 0;
       if (!changed) actionRecord.noChange = true;
+      // A change can be the first frame of a page transition animation. Let the
+      // transition settle before the next turn captures its observation,
+      // otherwise the planner may act on a stale mid-transition screen (e.g.
+      // pressing Back twice in a row and overshooting the homepage).
+      if (changed && !this._cancelled) {
+        await this._sleep(Math.min(SETTLE_AFTER_CHANGE_MS, limits.waitAfterActionMs));
+      }
     }
 
     const largeChange = !dryRun && diff >= 8;
