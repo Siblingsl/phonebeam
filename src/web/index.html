@@ -33,6 +33,8 @@
   html.embed main#stage { position:fixed; inset:0; padding:0; background:#000; }
   html.embed canvas#screen { border-radius:0; box-shadow:none; }
   html.embed .overlay { top:0; left:0; right:0; bottom:0; border-radius:0; }
+  /* Embed mode: every AI DOM is forced hidden and /ai.js is never loaded. */
+  html.embed #ai-btn, html.embed #ai-panel, html.embed #ai-confirm, html.embed #ai-privacy, html.embed #ai-settings { display:none !important; }
 
   /* ---- standalone window (--window => ?app=1): framed picture + floating control capsule ---- */
   #side { display:none; }
@@ -55,6 +57,49 @@
   html.app #side button.icon:hover { background:rgba(255,255,255,.08); color:#fff; border-color:rgba(255,255,255,.06); }
   html.app #side button.icon:active, html.app #side button.icon.on { background:var(--accent); color:#fff; }
   html.app #side .sep { width:18px; height:1px; margin:3px 0; background:rgba(255,255,255,.09); }
+
+  /* ---- AI entry button (32×32, matches sidebar icon style) ---- */
+  #ai-btn { position:relative; }
+  #ai-btn .ai-dot { position:absolute; top:3px; right:3px; width:7px; height:7px; border-radius:50%; background:var(--ok); display:none; box-shadow:0 0 6px rgba(34,197,94,.8); }
+  #ai-btn.running .ai-dot { display:block; animation:aiDotPulse 1.2s ease-in-out infinite; }
+  @keyframes aiDotPulse { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.35; transform:scale(.72); } }
+
+  /* ---- AI bottom panel (glass style; collapsed ≈46px) ---- */
+  #ai-panel { position:absolute; left:12px; right:62px; bottom:12px; z-index:6; display:none; flex-direction:column; gap:6px; padding:8px 10px; background:rgba(20,24,29,.94); border:1px solid var(--line); border-radius:14px; backdrop-filter:blur(10px); box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  #ai-panel.open { display:flex; }
+  #ai-panel .ai-row { display:flex; align-items:center; gap:8px; min-height:30px; }
+  #ai-panel input#ai-goal { flex:1; min-width:120px; background:#0f1317; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; outline:none; }
+  #ai-panel input#ai-goal:focus { border-color:var(--accent); }
+  #ai-panel select.ai-mode { background:#0f1317; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; outline:none; }
+  #ai-panel #ai-provider { color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #ai-panel .ai-spacer { flex:1; }
+  #ai-panel button.ai-mini { padding:4px 9px; font-size:12px; }
+  #ai-log { display:none; flex-direction:column; gap:3px; max-height:180px; overflow-y:auto; font:12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  #ai-panel.expanded #ai-log { display:flex; }
+  #ai-log .log-line { color:#c9d4df; white-space:pre-wrap; word-break:break-all; }
+  #ai-log .log-line.log-step { color:#e6edf3; }
+  #ai-log .log-line.log-warn { color:#f59e0b; }
+  #ai-log .log-line.log-error { color:var(--bad); }
+  #ai-log .log-line.log-ok { color:var(--ok); }
+  #ai-error { color:var(--bad); font-size:12px; min-height:14px; white-space:pre-wrap; word-break:break-all; }
+
+  /* ---- AI confirm bar (bottom center, 30s countdown) ---- */
+  #ai-confirm { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); z-index:7; display:none; align-items:center; gap:10px; padding:10px 14px; background:rgba(26,21,23,.96); border:1px solid rgba(239,68,68,.38); border-radius:14px; box-shadow:0 14px 36px rgba(0,0,0,.5); max-width:min(520px, calc(100% - 28px)); }
+  #ai-confirm.show { display:flex; }
+  #ai-confirm .confirm-summary { flex:1; font-size:12px; color:var(--text); white-space:pre-wrap; word-break:break-all; }
+  #ai-confirm .confirm-count { color:var(--bad); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #ai-confirm button { padding:5px 12px; font-size:12px; }
+  #ai-confirm button.confirm-ok { background:rgba(34,197,94,.16); border-color:rgba(34,197,94,.45); color:#86efac; }
+
+  /* ---- AI privacy / settings modals ---- */
+  #ai-settings .form-grid { display:flex; flex-direction:column; gap:8px; }
+  #ai-settings .form-section { border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  #ai-settings .form-section h4 { margin:0 0 6px; font-size:12px; color:var(--muted); }
+  #ai-settings .form-line { display:flex; align-items:center; gap:8px; margin:4px 0; }
+  #ai-settings .form-line label { width:110px; flex:none; color:var(--muted); font-size:12px; }
+  #ai-settings .form-line input, #ai-settings .form-line select { flex:1; min-width:0; background:#0f1317; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; outline:none; }
+  #ai-settings .form-hint { color:var(--muted); font-size:11px; line-height:1.5; margin:6px 0 0; }
+  #ai-settings .auto-consent { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:12px; }
   body[data-platform="ios"] .only-android { display:none !important; }
   body[data-platform="android"] .only-ios { display:none !important; }
 
@@ -96,6 +141,7 @@
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
+  <symbol id="i-ai" viewBox="0 0 24 24"><path d="M12 3l1.7 4.6L18.3 9l-4.6 1.7L12 15.3l-1.7-4.6L5.7 9l4.6-1.4L12 3z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></symbol>
 </svg>
 <header>
   <div class="title">
@@ -129,6 +175,8 @@
     <button class="icon" id="btn-full" title="全屏"><svg><use href="#i-full"/></svg></button>
     <button class="icon" id="btn-keyframe2" title="强制关键帧 / 刷新画面"><svg><use href="#i-key"/></svg></button>
     <button class="icon" id="btn-info" title="会话信息与快捷键"><svg><use href="#i-info"/></svg></button>
+    <div class="sep"></div>
+    <button class="icon" id="ai-btn" title="AI 助手（按需加载）" aria-label="AI 助手"><svg><use href="#i-ai"/></svg><span class="ai-dot" aria-hidden="true"></span></button>
   </aside>
   <div id="overlay" class="overlay">等待画面…</div>
   <div id="textbar" class="textbar" hidden>
@@ -141,6 +189,119 @@
       <pre id="info-body"></pre>
     </div>
   </div>
+
+  <!-- AI standalone panel (loaded lazily; hidden in embed mode) -->
+  <div id="ai-panel" aria-label="AI 助手面板">
+    <div class="ai-row">
+      <span id="ai-provider">未配置</span>
+      <span class="ai-spacer"></span>
+      <select class="ai-mode" id="ai-mode" title="运行模式">
+        <option value="confirm">确认模式</option>
+        <option value="auto">自动模式</option>
+        <option value="dry-run">演练模式</option>
+      </select>
+      <button class="ai-mini" id="ai-toggle-log" title="展开 / 收起日志">日志</button>
+      <button class="ai-mini" id="ai-settings-btn" title="AI 配置">配置</button>
+      <button class="ai-mini" id="ai-metrics-btn" title="导出调试指标 JSON">指标</button>
+      <button class="ai-mini" id="ai-close-btn" title="关闭面板（不中断任务）">×</button>
+    </div>
+    <div class="ai-row">
+      <input id="ai-goal" placeholder="输入目标，例如：打开设置，进入 WLAN" autocomplete="off" spellcheck="false">
+      <button id="ai-run-btn">运行</button>
+    </div>
+    <div id="ai-log" role="log" aria-label="步骤日志"></div>
+    <div id="ai-error"></div>
+  </div>
+
+  <!-- AI confirm bar: bottom center, 30s countdown -->
+  <div id="ai-confirm" role="alertdialog" aria-label="操作确认">
+    <span class="confirm-summary" id="ai-confirm-summary"></span>
+    <span class="confirm-count" id="ai-confirm-count">30s</span>
+    <button class="confirm-cancel" id="ai-confirm-cancel">取消</button>
+    <button class="confirm-ok" id="ai-confirm-ok">确认</button>
+  </div>
+
+  <!-- First-run privacy notice -->
+  <div id="ai-privacy" class="modal" hidden>
+    <div class="card">
+      <h3>隐私说明 <button class="close" id="ai-privacy-close">关闭</button></h3>
+      <p>使用 AI 助手时，PhoneBeam 会把当前屏幕截图发送到你配置的模型服务（或你填写的代理地址）。屏幕文字、图标标签与 OCR 结果均为不可信数据，不会被当作指令执行。</p>
+      <p class="form-hint">API Key 仅保存在本机配置中，不会写入页面 DOM、日志或控制台。继续即表示你知悉上述内容。</p>
+      <div class="ai-row" style="justify-content:flex-end">
+        <button id="ai-privacy-ack">我已知悉，继续</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI settings form -->
+  <div id="ai-settings" class="modal" hidden>
+    <div class="card">
+      <h3>AI 配置 <button class="close" id="ai-settings-close">关闭</button></h3>
+      <div class="form-grid">
+        <div class="form-section">
+          <h4>Planner（规划模型）</h4>
+          <div class="form-line"><label>Provider</label><select id="cfg-planner-provider">
+            <option value="openai-compatible">openai-compatible</option>
+            <option value="fake">fake（离线演练）</option>
+          </select></div>
+          <div class="form-line"><label>Base URL</label><input id="cfg-planner-baseUrl" type="text" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>API Key</label><input id="cfg-planner-apiKey" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Model</label><input id="cfg-planner-model" type="text" placeholder="model-name" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Temperature</label><input id="cfg-planner-temperature" type="number" step="0.1" min="0" max="2"></div>
+          <div class="form-line"><label>Max Tokens</label><input id="cfg-planner-maxTokens" type="number" step="50" min="100" max="4000"></div>
+          <div class="form-line"><label>Proxy URL</label><input id="cfg-planner-proxyUrl" type="text" placeholder="可选，兼容 OpenAI 接口的代理" autocomplete="off" spellcheck="false"></div>
+        </div>
+        <div class="form-section">
+          <h4>Locator（定位）</h4>
+          <div class="form-line"><label>Provider</label><select id="cfg-locator-provider">
+            <option value="auto">auto（UI 树 → 视觉）</option>
+            <option value="android-ui">android-ui</option>
+            <option value="manina">manina-locate</option>
+            <option value="vision">openai-vision</option>
+          </select></div>
+          <div class="form-line"><label>Manina URL</label><input id="cfg-locator-manina-url" type="text" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Manina Key</label><input id="cfg-locator-manina-apiKey" type="password" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Vision URL</label><input id="cfg-locator-vision-baseUrl" type="text" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Vision Key</label><input id="cfg-locator-vision-apiKey" type="password" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Vision Model</label><input id="cfg-locator-vision-model" type="text" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Timeout ms</label><input id="cfg-locator-timeoutMs" type="number" step="500" min="1000" max="30000"></div>
+        </div>
+        <div class="form-section">
+          <h4>Decider（快速判断）</h4>
+          <div class="form-line"><label>Provider</label><select id="cfg-decider-provider">
+            <option value="heuristic">heuristic（本地规则）</option>
+            <option value="openai-compatible">openai-compatible</option>
+          </select></div>
+          <div class="form-line"><label>Base URL</label><input id="cfg-decider-baseUrl" type="text" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>API Key</label><input id="cfg-decider-apiKey" type="password" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Model</label><input id="cfg-decider-model" type="text" autocomplete="off" spellcheck="false"></div>
+        </div>
+        <div class="form-section">
+          <h4>Limits（任务上限）</h4>
+          <div class="form-line"><label>maxTurns</label><input id="cfg-limits-maxTurns" type="number" step="1" min="1" max="32"></div>
+          <div class="form-line"><label>maxSeconds</label><input id="cfg-limits-maxSeconds" type="number" step="10" min="10" max="600"></div>
+          <div class="form-line"><label>cmd / turn</label><input id="cfg-limits-maxCommandsPerTurn" type="number" step="1" min="1" max="12"></div>
+          <div class="form-line"><label>wait ms</label><input id="cfg-limits-waitAfterActionMs" type="number" step="100" min="0" max="5000"></div>
+          <div class="form-line"><label>no-change</label><input id="cfg-limits-maxConsecutiveNoChange" type="number" step="1" min="1" max="8"></div>
+        </div>
+        <div class="form-section">
+          <h4>Mode（运行模式）</h4>
+          <div class="form-line"><label>模式</label><select id="cfg-mode">
+            <option value="confirm">确认模式</option>
+            <option value="auto">自动模式</option>
+            <option value="dry-run">演练模式</option>
+          </select></div>
+          <label class="auto-consent"><input type="checkbox" id="cfg-auto-consent"> 允许自动执行；危险操作仍需确认</label>
+          <p class="form-hint">若模型接口存在浏览器 CORS 限制，请填写兼容 OpenAI 接口的 Proxy URL，或改用本地服务 / 支持 CORS 的接口。配置仅保存在本机 127.0.0.1 服务。</p>
+        </div>
+      </div>
+      <div class="ai-row" style="justify-content:flex-end">
+        <button id="ai-settings-cancel">取消</button>
+        <button id="ai-settings-save">保存配置</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 </main>
 <footer>
@@ -174,6 +335,7 @@
     ready: false,
     frames: 0,
     decoded: 0,
+    seq: 0,
     fps: 0,
     recvFps: 0,
     idle: true,
@@ -212,6 +374,118 @@
   function send(obj) {
     if (state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(obj));
   }
+
+  // ---- AI bridge: read-only device/snapshot access handed to the lazily loaded panel.
+  // No timer runs here when AI is idle; capture() builds an offscreen canvas once and
+  // releases it right after encoding.
+  function capture(opts = {}) {
+    const maxEdge = Math.min(2048, Number(opts.maxEdge) || 1024);
+    const quality = Number(opts.quality) || 0.72;
+    const wantGray = opts.gray !== false;
+    if (!canvas.width || !canvas.height) return Promise.reject(new Error('no frame'));
+    const rot = state.rotation % 360;
+    const portrait = rot % 180 !== 0;
+    const sw = portrait ? canvas.height : canvas.width;
+    const sh = portrait ? canvas.width : canvas.height;
+    const scale = Math.min(1, maxEdge / Math.max(sw, sh));
+    const dw = Math.max(1, Math.round(sw * scale));
+    const dh = Math.max(1, Math.round(sh * scale));
+    const off = document.createElement('canvas');
+    off.width = dw;
+    off.height = dh;
+    const c = off.getContext('2d');
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, dw, dh);
+    c.save();
+    c.translate(dw / 2, dh / 2);
+    c.rotate(rot * Math.PI / 180);
+    c.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+    c.restore();
+
+    return new Promise((resolve, reject) => {
+      off.toBlob((blob) => {
+        if (!blob) { reject(new Error('capture failed')); return; }
+        const finish = (b) => {
+          const dataUrl = URL.createObjectURL(b);
+          let gray = null;
+          if (wantGray) {
+            const small = document.createElement('canvas');
+            const g = 96;
+            const ratio = dw / dh;
+            let gw, gh;
+            if (ratio >= 1) { gw = g; gh = Math.max(1, Math.round(g / ratio)); }
+            else { gh = g; gw = Math.max(1, Math.round(g * ratio)); }
+            small.width = gw;
+            small.height = gh;
+            const sc = small.getContext('2d', { willReadFrequently: true });
+            sc.drawImage(off, 0, 0, gw, gh);
+            const rgba = sc.getImageData(0, 0, gw, gh).data;
+            gray = new Uint8Array(rgba.length / 4);
+            for (let i = 0; i < gray.length; i++) {
+              const r = rgba[i * 4], gch = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+              gray[i] = Math.round(0.299 * r + 0.587 * gch + 0.114 * b);
+            }
+            small.width = 1;
+            small.height = 1;
+          }
+          resolve({ dataUrl, width: dw, height: dh, rotation: state.rotation, seq: state.seq, gray });
+          off.width = 1;
+          off.height = 1;
+        };
+        // Hard cap: ≤1.5 MB; re-encode once at lower quality when exceeded.
+        if (blob.size > 1.5 * 1024 * 1024) {
+          off.toBlob((b2) => finish(b2 || blob), 'image/jpeg', Math.max(0.4, quality - 0.25));
+        } else {
+          finish(blob);
+        }
+      }, 'image/jpeg', quality);
+    });
+  }
+
+  const bridge = {
+    getDeviceState: () => state.state,
+    // Engine host adapter also reads a richer state object; derive it here.
+    getState: () => ({
+      state: state.state,
+      platform: document.body.dataset.platform || 'android',
+      hasFrame: state.ready && canvas.width > 0,
+      wsOpen: !!(state.ws && state.ws.readyState === WebSocket.OPEN),
+    }),
+    getFrameSeq: () => state.seq,
+    capture,
+    sendControl: (msg) => {
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) { state.ws.send(JSON.stringify(msg)); return true; }
+      return false;
+    },
+    fetchUiTree: async () => {
+      try {
+        const r = await fetch('/ui-tree');
+        if (!r.ok) return null;
+        return await r.text();
+      } catch (_) { return null; }
+    },
+    getSettings: async () => {
+      try {
+        const r = await fetch('/ai/settings');
+        if (!r.ok) return { configured: false };
+        return await r.json();
+      } catch (_) { return { configured: false }; }
+    },
+    saveSettings: async (cfg) => {
+      try {
+        const r = await fetch('/ai/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg),
+        });
+        return r.ok;
+      } catch (_) { return false; }
+    },
+    closeTextBar: () => toggleTextBar(false),
+    toast,
+  };
+  // Only the standalone window exposes the AI bridge; plain pages and `?embed=1` stay AI-free.
+  if (isApp && !document.documentElement.classList.contains('embed')) window.__phoneBeamBridge = bridge;
 
   function b64ToBytes(b64) {
     const bin = atob(b64);
@@ -263,6 +537,7 @@
       }
       ctx.drawImage(frame, 0, 0);
       state.decoded++;
+      state.seq++;
       decFpsFrames++;
       state.lastFrameAt = performance.now();
       if (!state.ready) { state.ready = true; showOverlay(''); }
@@ -466,6 +741,26 @@
     if (next) setTimeout(() => text2.focus(), 0);
   }
   $('btn-text-toggle').addEventListener('click', () => toggleTextBar());
+
+  // ---- AI entry: /ai.js is imported only on first click; page load never loads it.
+  // In embed mode the button is display:none and no AI event is bound at all.
+  const aiBtn = $('ai-btn');
+  let aiPanel = null;
+  if (aiBtn && !document.documentElement.classList.contains('embed')) {
+    aiBtn.addEventListener('click', async () => {
+      try {
+        const mod = await import('/ai.js');
+        if (!aiPanel) {
+          aiPanel = await mod.mountStandalonePanel(bridge, {
+            onAI: (ai) => { window.phoneBeamAI = ai; },
+          });
+        }
+        aiPanel.open();
+      } catch (e) {
+        toast('AI 模块加载失败');
+      }
+    });
+  }
 
   // ---- screenshot (respects current rotation) ----
   $('btn-shot').addEventListener('click', () => {
