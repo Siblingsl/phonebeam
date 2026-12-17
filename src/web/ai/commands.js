@@ -97,7 +97,7 @@ function parseString(rest, { maxLen, allowEmpty, label }) {
   return { ok: true, text };
 }
 
-function parseNumber(token, { name, clampRange, error }) {
+function parseNumber(token, { clampRange, error }) {
   if (token == null || token === '') return { ok: false, error };
   const n = Number(token);
   if (!finite(n)) return { ok: false, error };
@@ -196,12 +196,7 @@ export function parseCommandLine(raw) {
       return { ok: true, cmd: { type: 'type', text: t.text }, raw };
     }
     case 'key': {
-      let name;
-      if (call) {
-        name = String(args[0] ?? '').toLowerCase();
-      } else {
-        name = String(args[0] ?? '').toLowerCase();
-      }
+      const name = String(args[0] ?? '').toLowerCase();
       if (!KEY_SET.has(name)) return fail(raw, `unknown key: ${name}`);
       return { ok: true, cmd: { type: 'key', name }, raw };
     }
