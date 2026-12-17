@@ -125,6 +125,7 @@ pub fn validate_and_normalize(input: &Value) -> Result<Value, String> {
                 ("baseUrl", Kind::Str),
                 ("apiKey", Kind::Str),
                 ("model", Kind::Str),
+                ("maxTokens", Kind::Num),
             ];
             loc.insert(
                 "vision".into(),
@@ -271,7 +272,7 @@ mod tests {
             "locator": {
                 "provider": "auto",
                 "manina": { "url": "https://llm.example/locate", "apiKey": "" },
-                "vision": { "baseUrl": "", "apiKey": "", "model": "" },
+                "vision": { "baseUrl": "", "apiKey": "", "model": "", "maxTokens": 1200 },
                 "timeoutMs": 8000
             },
             "decider": { "provider": "heuristic", "baseUrl": "", "apiKey": "", "model": "" },
@@ -286,6 +287,14 @@ mod tests {
         assert_eq!(out["configured"], Value::Bool(true));
         assert_eq!(out["mode"], json!("confirm"));
         assert_eq!(out["planner"]["apiKey"], json!("sk-secret"));
+        assert_eq!(out["locator"]["vision"]["maxTokens"], json!(1200));
+    }
+
+    #[test]
+    fn accepts_vision_max_tokens_override() {
+        let input = json!({ "locator": { "vision": { "baseUrl": "https://v", "model": "m", "maxTokens": 2400 } } });
+        let out = validate_and_normalize(&input).expect("vision maxTokens should pass");
+        assert_eq!(out["locator"]["vision"]["maxTokens"], json!(2400));
     }
 
     #[test]
