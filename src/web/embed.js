@@ -44,14 +44,15 @@
       const root = this.attachShadow({ mode: 'open' });
       root.innerHTML = `<style>${CSS}</style><div class="box"><canvas width="16" height="9"></canvas></div><div class="ov">连接中…</div>`;
       this.canvas = root.querySelector('canvas');
-      this.ctx = this.canvas.getContext('2d', { alpha: false });
+      this.ctx = this.canvas.getContext('2d', { alpha: false, desynchronized: true });
       this.ov = root.querySelector('.ov');
       this.state = {
         ws: null, decoder: null, config: null, rotation: 0, state: 'connecting', ready: false,
-        frames: 0, decoded: 0, fps: 0, recvFps: 0, idle: true, error: null, lastFrameAt: 0,
+        frames: 0, decoded: 0, fps: 0, recvFps: 0, idle: true, intervalMs: 0, jitterMs: 0, error: null, lastFrameAt: 0,
         seq: 0,
       };
       this._needKey = true; this._lastTs = 0; this._decFps = 0; this._recvFps = 0;
+      this._prevFrameAt = 0; this._gapSum = 0; this._gapSq = 0; this._gapN = 0;
       this._ptr = null; this._retry = null; this._aiModule = null;
       this._onFrame = (f) => this._videoFrame(f);
 
@@ -85,11 +86,20 @@
       this._ro = new ResizeObserver(() => this._layout());
       this._ro.observe(this);
       this._timer = setInterval(() => {
-        this.state.fps = this._decFps;
-        this.state.recvFps = this._recvFps;
-        this.state.idle = this.state.fps < 28;
+        const st = this.state;
+        st.fps = this._decFps;
+        st.recvFps = this._recvFps;
+        st.idle = st.fps < 28;
+        if (this._gapN) {
+          const mean = this._gapSum / this._gapN;
+          st.intervalMs = Math.round(mean * 10) / 10;
+          st.jitterMs = Math.round(Math.sqrt(Math.max(0, this._gapSq / this._gapN - mean * mean)) * 10) / 10;
+        } else if (st.idle) {
+          st.intervalMs = 0; st.jitterMs = 0;
+        }
+        this._gapSum = 0; this._gapSq = 0; this._gapN = 0;
         this._decFps = 0; this._recvFps = 0;
-        this.dispatchEvent(new CustomEvent('stats', { detail: { fps: this.state.fps, idle: this.state.idle, decoded: this.state.decoded } }));
+        this.dispatchEvent(new CustomEvent('stats', { detail: { fps: st.fps, idle: st.idle, decoded: st.decoded, intervalMs: st.intervalMs, jitterMs: st.jitterMs } }));
       }, 1000);
       this._connect();
     }
@@ -329,7 +339,13 @@
         this.ctx.drawImage(frame, 0, 0);
         st.decoded++; this._decFps++;
         st.seq++;
-        st.lastFrameAt = performance.now();
+        const now = performance.now();
+        if (this._prevFrameAt) {
+          const gap = now - this._prevFrameAt;
+          if (gap > 0 && gap < 1000) { this._gapSum += gap; this._gapSq += gap * gap; this._gapN++; }
+        }
+        this._prevFrameAt = now;
+        st.lastFrameAt = now;
         if (!st.ready) { st.ready = true; this._setOverlay(''); }
         if (resized) this._layout();
       } finally {
