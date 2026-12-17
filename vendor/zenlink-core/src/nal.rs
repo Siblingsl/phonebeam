@@ -125,12 +125,35 @@ pub fn split_annexb(data: &[u8]) -> Vec<&[u8]> {
 }
 
 /// Annex B access unit -> one sample with 4-byte NAL lengths (AVCC / HVCC).
+/// Scans once and writes straight into the output buffer (no intermediate start-list).
 pub fn annexb_to_lengths(data: &[u8]) -> Vec<u8> {
-    let nals = split_annexb(data);
-    let mut out = Vec::with_capacity(data.len() + 4);
-    for nal in nals {
-        out.extend_from_slice(&(nal.len() as u32).to_be_bytes());
-        out.extend_from_slice(nal);
+    let mut out = Vec::with_capacity(data.len() + 16);
+    let n = data.len();
+    let mut i = 0;
+    while i + 3 <= n {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
+            let s = i + 3;
+            let mut j = s;
+            while j + 3 <= n && !(data[j] == 0 && data[j + 1] == 0 && data[j + 2] == 1) {
+                j += 1;
+            }
+            let (e, next) = if j + 3 <= n {
+                let mut e = j;
+                while e > s && data[e - 1] == 0 {
+                    e -= 1;
+                }
+                (e, j + 3)
+            } else {
+                (n, n)
+            };
+            if e > s {
+                out.extend_from_slice(&((e - s) as u32).to_be_bytes());
+                out.extend_from_slice(&data[s..e]);
+            }
+            i = next;
+        } else {
+            i += 1;
+        }
     }
     out
 }
