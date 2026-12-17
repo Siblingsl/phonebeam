@@ -378,7 +378,8 @@ test('parseVisionPoint accepts free "point x y" text and rejects garbage', () =>
 // ---------------------------------------------------------------------------
 
 test('locateWithVision returns a vision-source result from a JSON reply', async () => {
-  const fetchMock = async () => jsonResponse('{"x":0.42,"y":0.71}');
+  let seenBody = null;
+  const fetchMock = async (url, opts) => { seenBody = JSON.parse(opts.body); return jsonResponse('{"x":0.42,"y":0.71}'); };
   const res = await locateWithVision(
     { locator: { vision: { baseUrl: 'https://v.test/v1', apiKey: 'sk-v', model: 'vision' } } },
     { description: 'Wi-Fi', image: IMAGE },
@@ -387,6 +388,20 @@ test('locateWithVision returns a vision-source result from a JSON reply', async 
   assert.equal(res.source, 'vision');
   assert.equal(res.x, 0.42);
   assert.equal(res.y, 0.71);
+  // Reasoning-capable vision models need headroom beyond the final short JSON.
+  assert.ok(seenBody.max_tokens >= 1000, `max_tokens=${seenBody.max_tokens}`);
+});
+
+test('locateWithVision honors locator.vision.maxTokens override', async () => {
+  let seenBody = null;
+  const fetchMock = async (url, opts) => { seenBody = JSON.parse(opts.body); return jsonResponse('{"x":0.2,"y":0.3}'); };
+  const res = await locateWithVision(
+    { locator: { vision: { baseUrl: 'https://v.test/v1', model: 'vision', maxTokens: 2400 } } },
+    { description: 'Wi-Fi', image: IMAGE },
+    { fetch: fetchMock },
+  );
+  assert.equal(res.source, 'vision');
+  assert.equal(seenBody.max_tokens, 2400);
 });
 
 test('locateWithVision degrades to null on bad output, HTTP error or missing config', async () => {
