@@ -165,6 +165,22 @@ test('FrameGate.waitForChange detects change and times out', async () => {
   assert.ok(to.frame);
 });
 
+test('FrameGate.waitForStable waits for consecutive equal frames', async () => {
+  const gA = grayOf(100);
+  const gB = Uint8Array.from({ length: 16 }, (_, i) => (i < 8 ? 160 : 100));
+  const seq = [gA, gB, gB, gB, gB];
+  let i = 0;
+  const gate = new FrameGate({ capture: async () => ({ seq: ++i, gray: seq[Math.min(i - 1, seq.length - 1)], width: 100, height: 200, rotation: 0 }) });
+  const res = await gate.waitForStable({ timeoutMs: 300, pollMs: 5 });
+  assert.equal(res.stable, true);
+  assert.ok(i >= 3, `should need at least 3 captures, got ${i}`);
+
+  let flip = 0;
+  const busy = new FrameGate({ capture: async () => ({ seq: ++flip, gray: (flip % 2 ? gA : gB), width: 100, height: 200, rotation: 0 }) });
+  const to = await busy.waitForStable({ timeoutMs: 40, pollMs: 5, minDiff: 0.5 });
+  assert.equal(to.stable, false);
+});
+
 test('FrameGate.reset clears baseline state', async () => {
   const g = grayOf(100);
   const frame = { dataUrl: 'a', width: 100, height: 200, rotation: 0, seq: 1, gray: g };
