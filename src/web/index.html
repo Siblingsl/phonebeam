@@ -296,6 +296,18 @@
             <option value="dry-run">演练模式</option>
           </select></div>
           <label class="auto-consent"><input type="checkbox" id="cfg-auto-consent"> 允许自动执行；危险操作仍需确认</label>
+        </div>
+        <div class="form-section">
+          <h4>高级（默认关闭 P2 能力）</h4>
+          <div class="form-line"><label>图片标注</label><select id="cfg-annotate">
+            <option value="none">关闭（默认）</option>
+            <option value="grid">0.1 坐标网格</option>
+            <option value="som">SoM 编号框（iOS 退化网格）</option>
+          </select></div>
+          <div class="form-line"><label>find 翻页</label><input id="cfg-find-max-scrolls" type="number" step="1" min="0" max="10"></div>
+          <label class="auto-consent"><input type="checkbox" id="cfg-precise-scroll" checked> 纵向滚动限幅 ±0.245（preciseScroll）</label><br>
+          <label class="auto-consent"><input type="checkbox" id="cfg-memory-enabled"> 允许本机 App 布局记忆（默认关闭）</label><br>
+          <label class="auto-consent"><input type="checkbox" id="cfg-debug-enabled"> 保存步骤调试产物（默认关闭，可能含敏感屏幕内容）</label>
           <p class="form-hint">若模型接口存在浏览器 CORS 限制，请填写兼容 OpenAI 接口的 Proxy URL，或改用本地服务 / 支持 CORS 的接口。配置仅保存在本机 127.0.0.1 服务。</p>
         </div>
       </div>
@@ -348,6 +360,8 @@
     error: null,
     codec: null,
     lastFrameAt: 0,
+    frameGeneration: 0,
+    manualInputSeq: 0,
   };
   window.__phoneBeam = state;
   window.__phoneBridge = state; // legacy alias
@@ -379,6 +393,46 @@
 
   function send(obj) {
     if (state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(obj));
+  }
+
+  // Draw the rotated display-oriented canvas into a tiny offscreen thumbnail.
+  // ignoreTop crops the top status bar fraction (ticket thumbnails); 0 keeps it.
+  function grabThumb(ignoreTop) {
+    if (!canvas.width || !canvas.height) return null;
+    const rot = state.rotation % 360;
+    const portrait = rot % 180 !== 0;
+    const sw = portrait ? canvas.height : canvas.width;
+    const sh = portrait ? canvas.width : canvas.height;
+    const scale = Math.min(1, 96 / Math.max(sw, sh));
+    const dw = Math.max(1, Math.round(sw * scale));
+    const dh = Math.max(1, Math.round(sh * scale));
+    const off = document.createElement('canvas');
+    off.width = dw; off.height = dh;
+    const c = off.getContext('2d');
+    c.fillStyle = '#000'; c.fillRect(0, 0, dw, dh);
+    c.save();
+    c.translate(dw / 2, dh / 2);
+    c.rotate(rot * Math.PI / 180);
+    const snapScale = Math.min(dw / sw, dh / sh);
+    c.scale(snapScale, snapScale);
+    c.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+    c.restore();
+    const top = Math.min(dh - 1, Math.max(0, Math.floor((ignoreTop || 0) * dh)));
+    const th = Math.max(1, dh - top);
+    let src = off;
+    if (top > 0) {
+      src = document.createElement('canvas');
+      src.width = dw; src.height = th;
+      src.getContext('2d').drawImage(off, 0, -top);
+    }
+    const data = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, dw, th).data;
+    const gray = new Uint8Array(dw * th);
+    for (let i = 0; i < gray.length; i++) {
+      gray[i] = Math.round(0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]);
+    }
+    off.width = 1; off.height = 1;
+    if (src !== off) { src.width = 1; src.height = 1; }
+    return { gray, width: dw, height: th };
   }
 
   // ---- AI bridge: read-only device/snapshot access handed to the lazily loaded panel.
@@ -422,28 +476,19 @@
           fr.onerror = () => { reject(new Error('capture failed')); off.width = 1; off.height = 1; };
           fr.onload = () => {
             const dataUrl = String(fr.result || '');
-            let gray = null;
+            let gray = null, grayWidth = null, grayHeight = null;
             if (wantGray) {
-              const small = document.createElement('canvas');
-              const g = 96;
-              const ratio = dw / dh;
-              let gw, gh;
-              if (ratio >= 1) { gw = g; gh = Math.max(1, Math.round(g / ratio)); }
-              else { gh = g; gw = Math.max(1, Math.round(g * ratio)); }
-              small.width = gw;
-              small.height = gh;
-              const sc = small.getContext('2d', { willReadFrequently: true });
-              sc.drawImage(off, 0, 0, gw, gh);
-              const rgba = sc.getImageData(0, 0, gw, gh).data;
-              gray = new Uint8Array(rgba.length / 4);
-              for (let i = 0; i < gray.length; i++) {
-                const r = rgba[i * 4], gch = rgba[i * 4 + 1], bch = rgba[i * 4 + 2];
-                gray[i] = Math.round(0.299 * r + 0.587 * gch + 0.114 * bch);
-              }
-              small.width = 1;
-              small.height = 1;
+              // Use the same grabThumb path as getLatestFrame so settle/guard
+              // fingerprints of a static screen are pixel-identical (MAD 0).
+              const full = grabThumb(0);
+              if (full) { gray = full.gray; grayWidth = full.width; grayHeight = full.height; }
             }
-            resolve({ dataUrl, width: dw, height: dh, rotation: state.rotation, seq: state.seq, gray });
+            const ticket = wantGray ? grabThumb(0.05) : null;
+            resolve({
+              dataUrl, width: dw, height: dh, rotation: state.rotation, seq: state.seq,
+              gray, grayWidth, grayHeight, ticket,
+              timestamp: performance.now(), frameGeneration: state.frameGeneration,
+            });
             off.width = 1;
             off.height = 1;
           };
@@ -459,6 +504,13 @@
     });
   }
 
+  function notifyManualInput() {
+    state.manualInputSeq++;
+    if (typeof bridge.onManualInput === 'function') {
+      try { bridge.onManualInput(); } catch (_) {}
+    }
+  }
+
   const bridge = {
     getDeviceState: () => state.state,
     // Engine host adapter also reads a richer state object; derive it here.
@@ -467,9 +519,24 @@
       platform: document.body.dataset.platform || 'android',
       hasFrame: state.ready && canvas.width > 0,
       wsOpen: !!(state.ws && state.ws.readyState === WebSocket.OPEN),
+      rotation: state.rotation,
+      width: canvas.width,
+      height: canvas.height,
+      deviceName: (state.config && (state.config.device || state.config.deviceName)) || '',
+      gestures: (state.config && state.config.gestures) || undefined,
     }),
     getFrameSeq: () => state.seq,
+    getFrameGeneration: () => state.frameGeneration,
+    getLatestFrame: () => {
+      const t = grabThumb(0);
+      if (!t) return null;
+      return {
+        seq: state.seq, timestamp: performance.now(), width: t.width, height: t.height,
+        gray: t.gray, frameGeneration: state.frameGeneration,
+      };
+    },
     capture,
+    notifyManualInput,
     sendControl: (msg) => {
       if (state.ws && state.ws.readyState === WebSocket.OPEN) { state.ws.send(JSON.stringify(msg)); return true; }
       return false;
@@ -601,6 +668,7 @@
         case 'config':
           state.config = msg;
           state.rotation = ((msg.rotation || 0) % 360 + 360) % 360;
+          state.frameGeneration++;
           if (msg.platform) document.body.dataset.platform = msg.platform;
           if (msg.device) { $('device').textContent = msg.device; document.title = msg.device + ' · PhoneBeam'; }
           setState('streaming', '串流中');
@@ -608,12 +676,18 @@
           layout();
           break;
         case 'size':
-          if (state.config) { state.config.width = msg.width; state.config.height = msg.height; layout(); }
+          if (state.config) {
+            if (state.config.width !== msg.width || state.config.height !== msg.height) state.frameGeneration++;
+            state.config.width = msg.width; state.config.height = msg.height; layout();
+          }
           break;
-        case 'rotation':
-          state.rotation = ((msg.degrees || 0) % 360 + 360) % 360;
+        case 'rotation': {
+          const nextRot = ((msg.degrees || 0) % 360 + 360) % 360;
+          if (nextRot !== state.rotation) state.frameGeneration++;
+          state.rotation = nextRot;
           layout();
           break;
+        }
         case 'status':
           if (msg.state) setState(msg.state, msg.detail || msg.state);
           break;
@@ -648,6 +722,10 @@
     ws.onmessage = onMessage;
     ws.onclose = () => {
       if (state.state === 'ended') return;
+      state.frameGeneration++;
+      if (window.phoneBeamAI && typeof window.phoneBeamAI.rotateEpoch === 'function') {
+        try { window.phoneBeamAI.rotateEpoch('reconnect'); } catch (_) {}
+      }
       setState('connecting', '连接断开，重连中…');
       if (!state.ready) showOverlay('连接断开，正在重连…');
       setTimeout(connect, 1000);
@@ -701,6 +779,7 @@
     const dt = Math.round(performance.now() - ptr.t);
     const dist = Math.hypot(e.clientX - ptr.x, e.clientY - ptr.y);
     ptr = null;
+    notifyManualInput();
     if (dist < 8 && dt < 600) send({ type: 'tap', x: p1.x, y: p1.y });
     else send({ type: 'swipe', x1: p0.x, y1: p0.y, x2: p1.x, y2: p1.y, duration_ms: Math.min(1500, Math.max(80, dt)) });
   });
@@ -708,19 +787,20 @@
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const p = toNorm(e.clientX, e.clientY);
+    notifyManualInput();
     send({ type: 'scroll', x: p.x, y: p.y, dx: 0, dy: e.deltaY > 0 ? -1 : 1 });
   }, { passive: false });
-  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); send({ type: 'key', name: 'back' }); });
+  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); notifyManualInput(); send({ type: 'key', name: 'back' }); });
 
   // One-shot buttons (footer + sidebar).
   document.querySelectorAll('button[data-key]:not(.hold)').forEach((btn) => {
-    btn.addEventListener('click', () => send({ type: 'key', name: btn.dataset.key }));
+    btn.addEventListener('click', () => { notifyManualInput(); send({ type: 'key', name: btn.dataset.key }); });
   });
 
   // Press-and-hold repeat for volume buttons.
   document.querySelectorAll('button.hold[data-key]').forEach((btn) => {
     let t = null, iv = null;
-    const fire = () => send({ type: 'key', name: btn.dataset.key });
+    const fire = () => { notifyManualInput(); send({ type: 'key', name: btn.dataset.key }); };
     const stop = () => { if (t) { clearTimeout(t); t = null; } if (iv) { clearInterval(iv); iv = null; } };
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -742,6 +822,7 @@
   function sendTextFrom(input) {
     const text = input.value;
     if (!text) return;
+    notifyManualInput();
     send({ type: 'text', text });
     input.value = '';
   }
@@ -870,10 +951,10 @@
     if (e.key === 'Escape') {
       if (!$('info').hidden) { $('info').hidden = true; }
       else if (!$('textbar').hidden) { toggleTextBar(false); }
-      else { send({ type: 'key', name: 'back' }); }
+      else { notifyManualInput(); send({ type: 'key', name: 'back' }); }
       e.preventDefault();
-    } else if (e.key === 'Backspace') { send({ type: 'key', name: 'delete' }); e.preventDefault(); }
-    else if (e.key === 'Enter') { send({ type: 'key', name: 'enter' }); e.preventDefault(); }
+    } else if (e.key === 'Backspace') { notifyManualInput(); send({ type: 'key', name: 'delete' }); e.preventDefault(); }
+    else if (e.key === 'Enter') { notifyManualInput(); send({ type: 'key', name: 'enter' }); e.preventDefault(); }
   });
 
   window.addEventListener('resize', layout);
