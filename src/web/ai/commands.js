@@ -1,9 +1,23 @@
 /**
  * PhoneBeam AI — command grammar parsing and validation (pure logic, DOM-free).
  *
- * Baseline: docs/AI_CONTROL_DEVELOPMENT.md §5.3 / §11.1; shared contract §2.1.
+ * Baseline: docs/AI_CONTROL_DEVELOPMENT.md §5.3 / §11.1; shared contract §2.1;
+ * §15.4.1–15.4.4 (find pagination, limited scroll amplitude, pinch grammar,
+ * text length / newline constraints).
  */
 
+/**
+ * AI `type` upper bound: 128 UTF-16 code units (measured with `text.length`).
+ * This applies only to commands produced through the AI parser. The manual UI
+ * input path does not go through this parser and keeps its own separate limit.
+ */
+export const AI_TYPE_MAX_CHARS = 128;
+
+/**
+ * Legacy / manual upper bound kept for compatibility. The AI path enforces the
+ * stricter {@link AI_TYPE_MAX_CHARS}; this 2000-char ceiling is not applied to
+ * AI `type` commands.
+ */
 export const MAX_TYPE_CHARS = 2000;
 
 export const AI_KEY_NAMES = [
@@ -17,11 +31,20 @@ const RANGES = {
   longPressMs: [300, 3000],
   swipeMs: [50, 3000],
   waitMs: [0, 10000],
+  pinchMs: [100, 2000],
 };
+
+/** §15.4.2: single vertical displacement clamped to ±0.245 normalized. */
+export const PRECISE_SCROLL_MAX_VERTICAL = 0.245;
+/** §15.4.2: minimum gesture duration when no explicit duration is given. */
+const PRECISE_SCROLL_MIN_MS = 280;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const in01 = (v) => finite(v) && v >= 0 && v <= 1;
+
+/** ASCII control characters: C0 (\x00–\x1f, incl. \t \n \r) plus \x7f. */
+export const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
 function fail(raw, error, extra = {}) {
   return { ok: false, error, raw, ...extra };
@@ -106,11 +129,52 @@ function parseNumber(token, { clampRange, error }) {
 }
 
 /**
+ * §15.4.2 duration formula: max(280ms, 2 * abs(distance_0_1000)), where the
+ * normalized displacement maps to a 0..1000 distance; then clamp to the
+ * existing gesture range.
+ * @param {number} dyNorm normalized vertical displacement (0..1)
+ * @returns {number} duration_ms
+ */
+function preciseScrollDuration(dyNorm) {
+  const distance01000 = Math.abs(dyNorm) * 1000;
+  const ms = Math.max(PRECISE_SCROLL_MIN_MS, 2 * distance01000);
+  return clamp(ms, RANGES.swipeMs[0], RANGES.swipeMs[1]);
+}
+
+/**
+ * Validate AI type text against §15.4.4: UTF-16 code-unit length ≤ 128 and no
+ * ASCII control characters (newline / tab / \x00–\x1f / \x7f).
+ * @param {string} text
+ * @returns {{ok:true} | {ok:false, error:string}}
+ */
+function validateAiTypeText(text) {
+  if (typeof text !== 'string' || text.length === 0) return { ok: false, error: 'empty text' };
+  if (text.length > AI_TYPE_MAX_CHARS) {
+    return {
+      ok: false,
+      error: `text too long: max ${AI_TYPE_MAX_CHARS} UTF-16 code units; shorten it or split into several commands`,
+    };
+  }
+  if (CONTROL_CHAR_RE.test(text)) {
+    return {
+      ok: false,
+      error: 'text contains a control character: newline, carriage return, tab and other \\x00-\\x1f / \\x7f characters are not allowed; use a separate "key enter" command if needed',
+    };
+  }
+  return { ok: true };
+}
+
+/**
  * Parse one raw command line.
  * @param {string} raw
+ * @param {object} [opts]
+ * @param {boolean} [opts.preciseScroll=true] §15.4.2: clamp vertical swipe/scroll
+ *   amplitude and derive the gesture duration. Pass `false` to disable.
  * @returns {{ok:true, cmd:object, raw:string} | {ok:false, error:string, ignored?:boolean, raw:string}}
  */
-export function parseCommandLine(raw) {
+export function parseCommandLine(raw, opts = {}) {
+  const preciseScroll = opts.preciseScroll !== false;
+
   const { line, fence } = normalizeLine(raw);
   if (fence) return fail(raw, 'fence', { ignored: true });
   if (line === '') return fail(raw, 'empty', { ignored: true });
@@ -151,10 +215,10 @@ export function parseCommandLine(raw) {
       const dur = args[2] == null
         ? { ok: true, value: 650 }
         : parseNumber(args[2], {
-            name: 'duration_ms',
-            clampRange: RANGES.longPressMs,
-            error: 'invalid long_press duration',
-          });
+          name: 'duration_ms',
+          clampRange: RANGES.longPressMs,
+          error: 'invalid long_press duration',
+        });
       if (!dur.ok) return fail(raw, dur.error);
       return {
         ok: true,
@@ -168,17 +232,33 @@ export function parseCommandLine(raw) {
       const x2 = Number(args[2]);
       const y2 = Number(args[3]);
       if (![x1, y1, x2, y2].every(in01)) return fail(raw, 'swipe coordinates out of range');
-      const dur = args[4] == null
-        ? { ok: true, value: 220 }
-        : parseNumber(args[4], {
+
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const horizontal = Math.abs(dx) > Math.abs(dy);
+
+      let endY = y2;
+      let duration;
+      if (preciseScroll && !horizontal) {
+        // §15.4.2: clamp only the vertical displacement; keep direction and x.
+        const maxV = PRECISE_SCROLL_MAX_VERTICAL;
+        const clampedV = clamp(dy, -maxV, maxV);
+        endY = y1 + clampedV;
+        duration = preciseScrollDuration(clampedV);
+      } else {
+        duration = args[4] == null
+          ? { ok: true, value: 220 }
+          : parseNumber(args[4], {
             name: 'duration_ms',
             clampRange: RANGES.swipeMs,
             error: 'invalid swipe duration',
           });
-      if (!dur.ok) return fail(raw, dur.error);
+        if (!duration.ok) return fail(raw, duration.error);
+        duration = duration.value;
+      }
       return {
         ok: true,
-        cmd: { type: 'swipe', x1, y1, x2, y2, duration_ms: dur.value },
+        cmd: { type: 'swipe', x1, y1, x2, y2: endY, duration_ms: duration },
         raw,
       };
     }
@@ -188,11 +268,23 @@ export function parseCommandLine(raw) {
       if (!in01(x) || !in01(y)) return fail(raw, 'scroll coordinates out of range');
       const dy = Number(args[2]);
       if (!finite(dy) || dy === 0) return fail(raw, 'invalid scroll dy');
-      return { ok: true, cmd: { type: 'scroll', x, y, dy }, raw };
+      let clampedDy = dy;
+      let duration_ms;
+      if (preciseScroll) {
+        clampedDy = clamp(dy, -PRECISE_SCROLL_MAX_VERTICAL, PRECISE_SCROLL_MAX_VERTICAL);
+        duration_ms = preciseScrollDuration(clampedDy);
+      } else {
+        duration_ms = 220;
+      }
+      return { ok: true, cmd: { type: 'scroll', x, y, dy: clampedDy, duration_ms }, raw };
     }
     case 'type': {
-      const t = parseString(rest, { maxLen: MAX_TYPE_CHARS, allowEmpty: false, label: 'text' });
+      // Length is enforced against AI_TYPE_MAX_CHARS in validateAiTypeText so
+      // the overlong error carries the 128-unit hint.
+      const t = parseString(rest, { maxLen: Number.MAX_SAFE_INTEGER, allowEmpty: false, label: 'text' });
       if (!t.ok) return fail(raw, t.error);
+      const checked = validateAiTypeText(t.text);
+      if (!checked.ok) return fail(raw, checked.error);
       return { ok: true, cmd: { type: 'type', text: t.text }, raw };
     }
     case 'key': {
@@ -208,6 +300,27 @@ export function parseCommandLine(raw) {
       });
       if (!ms.ok) return fail(raw, ms.error);
       return { ok: true, cmd: { type: 'wait', ms: ms.value }, raw };
+    }
+    case 'pinch': {
+      // §15.4.3: pinch CX CY R1 R2 [MS] — center + start/end radii, all 0..1.
+      const cx = Number(args[0]);
+      const cy = Number(args[1]);
+      const r1 = Number(args[2]);
+      const r2 = Number(args[3]);
+      if (![cx, cy, r1, r2].every(in01)) return fail(raw, 'pinch coordinates out of range');
+      const dur = args[4] == null
+        ? { ok: true, value: 360 }
+        : parseNumber(args[4], {
+          name: 'duration_ms',
+          clampRange: RANGES.pinchMs,
+          error: 'invalid pinch duration',
+        });
+      if (!dur.ok) return fail(raw, dur.error);
+      return {
+        ok: true,
+        cmd: { type: 'pinch', cx, cy, r1, r2, duration_ms: dur.value },
+        raw,
+      };
     }
     case 'find_tap':
     case 'find': {
@@ -233,12 +346,13 @@ export function parseCommandLine(raw) {
 /**
  * Parse a block (multi-line streamed text) into per-line results.
  * @param {string} text
+ * @param {object} [opts] forwarded to {@link parseCommandLine}
  * @returns {Array<ReturnType<typeof parseCommandLine>>}
  */
-export function parseCommandBlock(text) {
+export function parseCommandBlock(text, opts) {
   return String(text ?? '')
     .split(/\r?\n/)
-    .map((line) => parseCommandLine(line));
+    .map((line) => parseCommandLine(line, opts));
 }
 
 /**
@@ -258,6 +372,12 @@ export function commandToControl(cmd) {
       return { type: 'swipe', x1: cmd.x1, y1: cmd.y1, x2: cmd.x2, y2: cmd.y2, duration_ms: cmd.duration_ms };
     case 'scroll':
       return { type: 'scroll', x: cmd.x, y: cmd.y, dx: 0, dy: cmd.dy > 0 ? -1 : 1 };
+    case 'pinch':
+      return {
+        type: 'pinch',
+        cx: cmd.cx, cy: cmd.cy, r1: cmd.r1, r2: cmd.r2,
+        duration_ms: cmd.duration_ms,
+      };
     case 'type':
       return { type: 'text', text: cmd.text };
     case 'key':
@@ -273,7 +393,7 @@ export function commandToControl(cmd) {
  */
 export function isActionCommand(cmd) {
   if (!cmd || typeof cmd !== 'object') return false;
-  return ['tap', 'long_press', 'swipe', 'scroll', 'type', 'key'].includes(cmd.type);
+  return ['tap', 'long_press', 'swipe', 'scroll', 'type', 'key', 'pinch'].includes(cmd.type);
 }
 
 function truncate(s, n = 40) {
@@ -296,6 +416,8 @@ export function describeCommand(cmd) {
       return `swipe ${cmd.x1.toFixed(2)}, ${cmd.y1.toFixed(2)} → ${cmd.x2.toFixed(2)}, ${cmd.y2.toFixed(2)}`;
     case 'scroll':
       return `scroll ${cmd.x.toFixed(2)}, ${cmd.y.toFixed(2)} dy ${cmd.dy}`;
+    case 'pinch':
+      return `pinch ${cmd.cx.toFixed(2)}, ${cmd.cy.toFixed(2)} r ${cmd.r1.toFixed(2)}→${cmd.r2.toFixed(2)} ${cmd.duration_ms}ms`;
     case 'type':
       return `type "${truncate(cmd.text)}"`;
     case 'key':
