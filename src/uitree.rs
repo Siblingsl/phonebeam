@@ -24,6 +24,17 @@ struct Cache {
     inflight: bool,
 }
 
+/// Drop any cached tree so the next `/ui-tree` request re-dumps the screen.
+///
+/// Called whenever a device-input control message is forwarded: after a tap/key/swipe the
+/// previous hierarchy is stale, and a turn that starts right after the action would otherwise
+/// match elements against the pre-action screen.
+pub async fn invalidate() {
+    let mut lock = cache().lock().await;
+    lock.cached_at = None;
+    lock.cached = None;
+}
+
 fn cache() -> &'static AsyncMutex<Cache> {
     static C: OnceLock<AsyncMutex<Cache>> = OnceLock::new();
     C.get_or_init(|| {
