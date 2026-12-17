@@ -212,6 +212,12 @@ fn run(
         ..
     } = mirror;
 
+    // Low-latency ACKs on both loopback links (ADB video + control sockets).
+    zenlink_core::quick_ack(v.inner_ref().get_ref());
+    if let Some(c) = &control {
+        zenlink_core::quick_ack(c);
+    }
+
     // Read up to the first config packet: no frame before it can be decoded, and the session
     // packets before it carry the capture size.
     let mut width = 0u32;
