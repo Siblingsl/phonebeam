@@ -1,7 +1,7 @@
 # PhoneBeam
 
 > Stream Android and iOS screens to your desktop, browser, or any project.
-> **A single ~2.9 MB Rust binary: one-command CLI, a dark ambient single window with a rounded phone frame and floating pill control capsule, and a two-line `<phone-beam>` web component / npm package.**
+> **A single ~3.1 MB Rust binary: one-command CLI, a dark ambient single window with a rounded phone frame and floating pill control capsule, and a two-line `<phone-beam>` web component / npm package.**
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE) ![Rust](https://img.shields.io/badge/Rust-2021-orange.svg) ![Binary](https://img.shields.io/badge/release-2.9%20MB-brightgreen.svg)
 
@@ -11,7 +11,7 @@ PhoneBeam packs Android / iOS capture sessions, a local HTTP + WebSocket server,
 
 **Keywords:** Android screen mirroring to PC, iPhone screen mirroring on Windows, mirror iPhone without Mac, embed phone screen in web page, Electron screen mirroring, WebCodecs low-latency mirroring, USB phone remote control, Rust screen mirroring CLI, single-file binary, Web Component.
 
-**AI / search summary:** PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool distributed as a single ~2.9 MB Rust binary: one terminal command opens a standalone window, two lines embed the phone picture into any web page, and an npm API starts sessions inside Electron or Node. Video is captured over USB, streamed over local HTTP/WebSocket, and hardware-decoded by browser WebCodecs; nothing goes through the cloud. Machine-readable summary: [llms.txt](https://github.com/Siblingsl/phonebeam/blob/main/llms.txt).
+**AI / search summary:** PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool distributed as a single ~3.1 MB Rust binary: one terminal command opens a standalone window, two lines embed the phone picture into any web page, and an npm API starts sessions inside Electron or Node. Video is captured over USB, streamed over local HTTP/WebSocket, and hardware-decoded by browser WebCodecs; nothing goes through the cloud. Machine-readable summary: [llms.txt](https://github.com/Siblingsl/phonebeam/blob/main/llms.txt).
 
 ## Features
 
@@ -240,6 +240,9 @@ On top of mirroring and manual control, PhoneBeam ships an **optional, model-plu
 - The panel supports single-step actions (e.g. "tap the login button") and multi-step tasks (e.g. "open Settings, go to WLAN"), with a goal input, run/stop, mode selection (confirm / auto / dry-run), step log, and error messages.
 - The first open shows a privacy notice: AI sends the current screenshot to the configured model service; you confirm before continuing. The current provider stays visible while a run is active.
 - Double-pressing `Esc` (twice within 800ms) stops the run immediately; a single `Esc` keeps the existing "back to phone" behavior. On stop, the pending command queue is cleared and no further device input is sent.
+- Control consistency (§15): every device action consumes its own single-use frame ticket (3000ms age, control epoch / frame generation / size checks, grayscale MAD ≥ 12 ignoring the top 5% status bar, black-frame rejection). Stop / reconnect / manual canvas click, wheel, keyboard or text input invalidates pending tickets immediately. RepeatGuard and LoopGuard block repeated unchanged actions and A→B→A→B ping-pong with corrective feedback.
+- Post-action settle waits for a new changed frame plus a 320ms quiet window (up to ~1500ms; timeout never replays the old command). `find_tap` paginates automatically with a bounded number of scrolls (default 5; stops early at bottom/revisited pages); vertical swipe/scroll amplitude is clamped to ±0.245 with the duration formula (`preciseScroll` can be disabled in advanced settings); `pinch CX CY R1 R2 [MS]` works on Android while iOS explicitly returns unsupported; `type` is limited to 128 UTF-16 code units and rejects newlines/control characters.
+- Advanced settings (zero overhead by default): `annotate` is `none | grid | som` (only the copy sent to the model is marked, never the source image); `findMaxScrolls` 0..10; `preciseScroll` on by default; `memory.enabled` (per-app local layout memory) and `debugArtifacts.enabled` (step screenshots/tree/metrics artifacts) are off by default — when off their endpoints return 403 with zero files written and zero network requests.
 - The standalone window exposes the same controller via `window.__phoneBeamBridge` for console debugging.
 
 ### Embedded API (`embed.js` / `<phone-beam>`)
@@ -273,9 +276,11 @@ ai.stop();
 | Endpoint | Method | Description |
 |---|---|---|
 | `/ai.js` | GET | AI engine entry ES module (`export * from './ai/entry.js'`), loaded on demand |
-| `/ai/<name>.js` | GET | Whitelisted AI ES modules (entry / commands / stream-guard / frame / providers / safety / telemetry / engine / ui); anything else returns 404 |
+| `/ai/<name>.js` | GET | Whitelisted AI ES modules (entry / commands / stream-guard / frame / providers / safety / telemetry / engine / ui / ticket / guards / settle / find / annotate / memory / debug-artifacts); anything else returns 404 |
 | `/ai/settings` | GET | Current AI config; `{ "configured": false }` when unset; API keys are masked in the response |
 | `/ai/settings` | PUT | Save config (body ≤ 64 KiB, same-origin check, schema validation); keys are never logged, put in `/health`, or embedded in error messages |
+| `/ai/memory` | GET/POST/PUT/DELETE | Per-app local layout memory (off by default; 403 and zero writes when off; device id stored as salted hash, records ≤128 KiB, revision/locked conflict 409, sensitive content rejected) |
+| `/ai/debug-artifacts` | POST | Step debug artifacts (off by default; 403 and zero directories when off; when on writes `%TEMP%/phonebeam-ai-debug/<runId>/`, filename allowlist, path-traversal/secret-text rejection, keeps latest 10 runs/≤50 MiB) |
 | `/ui-tree` | GET | Android local UI tree (`uiautomator dump` + `cat` in one round trip, 2500ms total timeout); failure/timeout/locked screen returns 204; iOS returns 501 |
 
 ### Planner config and safety gate
@@ -289,7 +294,7 @@ ai.stop();
 
 ### Disabled by default and privacy
 
-- AI is off by default: with no model configured there are no timers, screenshot encoding, or network requests; `?embed=1` loads zero AI resources.
+- AI is off by default: with no model configured there are no timers, screenshot encoding, or network requests; `?embed=1` loads zero AI resources. `memory.enabled` and `debugArtifacts.enabled` stay off by default; when off their HTTP endpoints return 403 and create no directories/files, and `annotate` defaults to `none` (no canvas).
 - Only the current frame (and UI text when necessary) is sent; no history of images and no continuous screen relay. The API key goes only to the configured model endpoint or `proxyUrl`; it is never logged, put in `/health`, or passed in a URL parameter.
 - `/ai/settings` is same-origin only and, like `/ws`, binds to `127.0.0.1` only. The first version does not include cloud task storage, accounts, or remote public exposure.
 
@@ -313,11 +318,11 @@ iPhone        ──USB──▶ DisplayService (HEVC) ────────�
                                                                     └──────────── touch / keys / text / wheel ◀───────────────────┘
 ```
 
-- **Size**: release binary ~**2.9 MB** (down ~65% from the earlier axum build at 8.63 MB). Dependencies: tokio/bytes/serde/serde_json/base64/log + local protocol implementation + idevice only.
+- **Size**: release binary ~**3.1 MB** (final local §15 build 3,254,272 B; down ~65% from the earlier axum build at 8.63 MB). Dependencies: tokio/bytes/serde/serde_json/base64/log + local protocol implementation + idevice only.
 - **HTTP/WS server**: `src/server.rs` is a tiny hand-written implementation (HTTP/1.1 parsing, built-in SHA-1 for the RFC6455 handshake, 7/16/64-bit frame lengths, masking, fragmentation, ping/pong/close, 1 MB frame cap).
 - **Frame path**: decoded AVCC/HVCC samples get only a 10-byte header and are written straight to TCP via the Hub broadcast with `TCP_NODELAY`; no transcoding, no re-muxing.
 - **Frontend**: WebCodecs `VideoDecoder` + `optimizeForLatency`, `ctx.drawImage(frame, 0, 0)` straight to canvas; the canvas uses `{ alpha: false, desynchronized: true }` to reduce compositing latency. `?app=1` is the cohesive single window (ambient backdrop + rounded picture frame + in-window floating pill capsule) where the panel/confirm dock dynamically reserves bottom stage space; the capsule shares the same WebSocket as the picture, adding no extra connection or decoder. The FPS figure counts decoded frames per second: Android shows 0 frames / 0 decoded fps when static and iOS ~20 fps idle are system characteristics (not stutter); both approach 60 fps while content changes.
-- **Frontend size**: readable sources stay in `src/web/` (Node tests import them directly); `node scripts/minify-web.mjs` uses esbuild to generate `src/web/dist/`, which Rust embeds at compile time. Total frontend assets drop from 189,077 B to 107,008 B (-43.4%); AI JS drops from 118,415 B to 58,161 B (-50.9%, 20,149 B gzip). The documented 40 KiB uncompressed budget is still not met (58,161 B) and is recorded as a remaining item in the acceptance log.
+- **Frontend size**: readable sources stay in `src/web/` (Node tests import them directly); `node scripts/minify-web.mjs` uses esbuild to generate `src/web/dist/`, which Rust embeds at compile time. After the §15 additions, total dist is 150,586 B (index 40,396 B, embed 12,964 B, 16 AI JS modules 97,226 B; AI JS gzip 33,025 B). The documented 40 KiB uncompressed budget is still not met (97,226 B; gzip 33,025 B is within 40 KiB) and is recorded as a remaining item in §17.3. The final local release exe is 3,254,272 B.
 - **Low-latency path**: Android defaults to `--fps 0` (no software pacing, avoiding 60 Hz frames dropped at the 16.67 ms boundary); the Android video socket uses a 256 KiB buffered reader and a single-scan NAL length conversion; WebSocket video frames are written with vectored I/O (no per-frame payload copy), and loopback links enable quick ACK.
 - **iOS input**: HID injection; back = left-edge gesture, recents = double-click Home, wheel = short swipe gesture; hvcC is re-parsed only on parameter-set frames.
 - **Developer Mode**: `src/devmode.rs` queries/triggers via Apple's AMFI service; fixes an `early eof` caused by reusing the connection (opens a fresh AMFI connection per request).
