@@ -66,6 +66,43 @@ const session = await startPhoneBeam('android'); // or 'ios'
 // session.ws    -> ws://127.0.0.1:<port>/ws
 ```
 
+## AI control API
+
+The AI control layer is optional, model-pluggable, and disabled by default. No model weights or vendor SDKs are bundled; model requests go from the browser to the configured OpenAI-compatible endpoint (or a host `proxyUrl`); the Rust core does not proxy model traffic.
+
+### Embedded element methods (`<phone-beam>`, served by `/embed.js`)
+
+- `el.snapshot({ maxEdge, quality })` → `Promise<{ dataUrl, width, height, rotation, seq, gray? }>`: display-oriented JPEG (rotation already applied); coordinates in the snapshot map directly to normalized 0..1.
+- `el.longPress(x, y, durationMs = 650)`: long press; duration clamped to 300..3000ms.
+- `el.scroll(x, y, dx = 0, dy = 0)`: scroll gesture at a normalized coordinate.
+- `el.createAI(config)` → `Promise<PhoneBeamAI>`: lazily loads `/ai.js` and returns the AI controller. The base `embed.js` does not inline the engine.
+- `?embed=1` loads zero AI resources: no `/ai.js`, no AI network requests, no AI panel or confirm bar, even if `?app=1` is also present.
+
+### `PhoneBeamAI` controller
+
+- `run(goal, options?: { mode?: 'dry-run' | 'confirm' | 'auto' })` → `Promise<{ ok, stopped, reason, turns, steps, metrics, durationMs, error? }>`.
+- `stop()`: cancel the run; aborts in-flight fetch, clears the pending command queue, sends no further `/ws` messages.
+- `findTap(description)` → `Promise<{ x, y, source } | null>`; `configure(config)`, `on(event, handler)` (events: `state | step | confirm | error | done`), `exportMetrics()`.
+- `state`: `idle | planning | acting | waiting | confirming | done | stopped | error`.
+- Config: `{ planner: { provider, baseUrl, apiKey, model, temperature?, maxTokens?, proxyUrl? }, locator: { provider, manina: { url, apiKey }, vision: { baseUrl, apiKey, model }, timeoutMs? }, decider: { provider, baseUrl, apiKey, model }, limits: { maxTurns, maxSeconds, maxCommandsPerTurn, waitAfterActionMs, maxConsecutiveNoChange }, mode, privacy?, onConfirm? }`.
+- Default limits: `maxTurns 8`, `maxSeconds 120`, `maxCommandsPerTurn 6`, `waitAfterActionMs 1500`, `maxConsecutiveNoChange 2`.
+- Safety: every action passes SafetyGate (`allow | confirm | deny`). Missing `onConfirm` in embedded mode means `confirm` degrades to `deny`. `dry-run` sends no device input. `power`/lock actions, password-field input, out-of-range coordinates, and post-stop queued commands are hard-denied. AI commands do not expose the `power` key.
+- AI engine version: `AI_VERSION = '1.0.0'`; TypeScript types in `npm/index.d.ts`.
+
+### REST endpoints (bound to `127.0.0.1`)
+
+- `GET /ai.js` — AI engine entry ES module (`export * from './ai/entry.js'`), CORS-enabled for host loading.
+- `GET /ai/<name>.js` — whitelisted AI ES modules: `entry`, `commands`, `stream-guard`, `frame`, `providers`, `safety`, `telemetry`, `engine`, `ui`; non-whitelisted names return 404.
+- `GET /ai/settings` — current AI config; `{ "configured": false }` when unset; API keys are masked in the response.
+- `PUT /ai/settings` — save config; body ≤ 64 KiB, same-origin only, schema-validated; keys are never logged, put in `/health`, or embedded in errors.
+- `GET /ui-tree` — Android only; one `uiautomator dump` + `cat` round trip, 2500ms total timeout; failure/timeout/locked screen returns 204, iOS returns 501.
+
+### Planner / locator providers
+
+- Planner: OpenAI-compatible Chat Completions, streaming SSE (`choices[0].delta.content`); supports OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM, or a compatible `proxyUrl`.
+- Locator: `auto` (Android UI-tree match first, then visual grounding), `manina` (Locate API), `vision` (OpenAI-compatible vision model); fallback source tagged `planner` when the planner emits raw coordinates.
+- Decider: `heuristic` local rules by default; optional model provider for `step_done` / `needs_replan` / `risk`; risk judgment fails closed on timeout or malformed output.
+
 ## Key facts
 
 - Video codecs: H.264 for Android, HEVC for iOS; AVCC/HVCC samples pass through without transcoding.
