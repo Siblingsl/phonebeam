@@ -24,23 +24,23 @@ mod ai_config;
 #[path = "uitree.rs"]
 mod uitree;
 
-const INDEX_HTML: &str = include_str!("web/index.html");
-const EMBED_JS: &str = include_str!("web/embed.js");
+const INDEX_HTML: &str = include_str!("web/dist/index.html");
+const EMBED_JS: &str = include_str!("web/dist/embed.js");
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_CLIENT_FRAME: u64 = 1 << 20;
 
 /// Whitelisted AI ES modules served from `/ai/<name>.js`.
 const AI_MODULES: &[(&str, &str)] = &[
-    ("entry.js", include_str!("web/ai/entry.js")),
-    ("commands.js", include_str!("web/ai/commands.js")),
-    ("stream-guard.js", include_str!("web/ai/stream-guard.js")),
-    ("frame.js", include_str!("web/ai/frame.js")),
-    ("providers.js", include_str!("web/ai/providers.js")),
-    ("safety.js", include_str!("web/ai/safety.js")),
-    ("telemetry.js", include_str!("web/ai/telemetry.js")),
-    ("engine.js", include_str!("web/ai/engine.js")),
-    ("ui.js", include_str!("web/ai/ui.js")),
+    ("entry.js", include_str!("web/dist/ai/entry.js")),
+    ("commands.js", include_str!("web/dist/ai/commands.js")),
+    ("stream-guard.js", include_str!("web/dist/ai/stream-guard.js")),
+    ("frame.js", include_str!("web/dist/ai/frame.js")),
+    ("providers.js", include_str!("web/dist/ai/providers.js")),
+    ("safety.js", include_str!("web/dist/ai/safety.js")),
+    ("telemetry.js", include_str!("web/dist/ai/telemetry.js")),
+    ("engine.js", include_str!("web/dist/ai/engine.js")),
+    ("ui.js", include_str!("web/dist/ai/ui.js")),
 ];
 
 /// Look up a whitelisted AI module body by file name; non-whitelisted names (including `..`
@@ -75,6 +75,7 @@ fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 async fn handle_conn(stream: TcpStream, hub: Arc<Hub>) {
     let _ = stream.set_nodelay(true);
+    zenlink_core::quick_ack(&stream);
     let (mut rd, mut wr) = stream.into_split();
     let mut head: Vec<u8> = Vec::with_capacity(1024);
     let mut tmp = [0u8; 1024];
@@ -497,6 +498,57 @@ async fn write_ws(wr: &mut OwnedWriteHalf, opcode: u8, payload: &[u8]) -> std::i
     wr.write_all(&out).await
 }
 
+/// Writes header + payload without copying the encoded frame (steady-state hot path).
+async fn write_ws_frame(
+    wr: &mut OwnedWriteHalf,
+    key: bool,
+    pts_us: u64,
+    data: &[u8],
+) -> std::io::Result<()> {
+    let len = 10 + data.len();
+    let mut hdr = [0u8; 20];
+    hdr[0] = 0x82; // FIN + binary
+    let mut n = if len < 126 {
+        hdr[1] = len as u8;
+        2
+    } else if len <= 0xffff {
+        hdr[1] = 126;
+        hdr[2..4].copy_from_slice(&(len as u16).to_be_bytes());
+        4
+    } else {
+        hdr[1] = 127;
+        hdr[2..10].copy_from_slice(&(len as u64).to_be_bytes());
+        10
+    };
+    hdr[n] = FRAME_TAG;
+    hdr[n + 1] = key as u8;
+    hdr[n + 2..n + 10].copy_from_slice(&pts_us.to_be_bytes());
+    n += 10;
+    let mut h_off = 0usize;
+    let mut d_off = 0usize;
+    while h_off < n || d_off < data.len() {
+        let bufs = [
+            std::io::IoSlice::new(&hdr[h_off..n]),
+            std::io::IoSlice::new(&data[d_off..]),
+        ];
+        let k = wr.write_vectored(&bufs).await?;
+        if k == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "ws write zero",
+            ));
+        }
+        let hrem = n - h_off;
+        if k < hrem {
+            h_off += k;
+        } else {
+            h_off = n;
+            d_off += k - hrem;
+        }
+    }
+    Ok(())
+}
+
 async fn write_text(wr: &mut OwnedWriteHalf, text: &str) -> std::io::Result<()> {
     write_ws(wr, 0x1, text.as_bytes()).await
 }
@@ -593,14 +645,7 @@ async fn ws_client(mut io: WsIo, mut wr: OwnedWriteHalf, hub: Arc<Hub>) {
             item = rx.recv() => {
                 match item {
                     Ok(StreamItem::Frame { key, pts_us, data }) => {
-                        let len = 10 + data.len();
-                        let mut out = Vec::with_capacity(len + 10);
-                        ws_header(&mut out, 0x2, len);
-                        out.push(FRAME_TAG);
-                        out.push(key as u8);
-                        out.extend_from_slice(&pts_us.to_be_bytes());
-                        out.extend_from_slice(&data);
-                        if wr.write_all(&out).await.is_err() {
+                        if write_ws_frame(&mut wr, key, pts_us, &data).await.is_err() {
                             break;
                         }
                     }
