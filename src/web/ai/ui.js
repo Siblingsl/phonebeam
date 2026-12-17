@@ -18,6 +18,18 @@ const PRIVACY_KEY = 'phonebeamAiPrivacyAck';
 const DEBUG_KEY = 'phonebeamAiDebug';
 const MAX_LOG_LINES = 50;
 const DOUBLE_ESC_MS = 800;
+const REASON_LABELS = {
+  'repeat-guard': '重复动作已拦截',
+  'loop-guard': 'A→B 循环已拦截',
+  'pinch-unsupported': '设备不支持 pinch',
+  'stale-coordinates': '画面已变化，旧坐标作废',
+  'expired-ticket': '画面票据过期',
+  'epoch-changed': '控制代次已变更',
+  'generation-changed': '画面代次已变更',
+  'size-changed': '画面尺寸已变更',
+  'black-frame': '黑帧已拒绝',
+  'ticket-used': '票据已使用',
+};
 
 /** @type {null | {ai: object, open: () => void, close: () => void, toggle: () => void}} */
 let mounted = null;
@@ -165,6 +177,15 @@ export async function mountStandalonePanel(bridge, opts = {}) {
     set('cfg-mode', cfg.mode);
     const consent = $('cfg-auto-consent');
     if (consent) consent.checked = cfg.mode === 'auto';
+
+    set('cfg-annotate', cfg.annotate || 'none');
+    set('cfg-find-max-scrolls', cfg.findMaxScrolls ?? 5);
+    const precise = $('cfg-precise-scroll');
+    if (precise) precise.checked = cfg.preciseScroll !== false;
+    const memoryEl = $('cfg-memory-enabled');
+    if (memoryEl) memoryEl.checked = !!(cfg.memory && cfg.memory.enabled === true);
+    const debugEl = $('cfg-debug-enabled');
+    if (debugEl) debugEl.checked = !!(cfg.debugArtifacts && cfg.debugArtifacts.enabled === true);
   }
 
   function readForm() {
@@ -205,6 +226,11 @@ export async function mountStandalonePanel(bridge, opts = {}) {
     cfg.limits.maxConsecutiveNoChange = num('cfg-limits-maxConsecutiveNoChange', cfg.limits.maxConsecutiveNoChange);
 
     cfg.mode = $('cfg-mode') ? $('cfg-mode').value : cfg.mode;
+    cfg.annotate = $('cfg-annotate') ? $('cfg-annotate').value : (cfg.annotate || 'none');
+    cfg.findMaxScrolls = Math.min(10, Math.max(0, Math.round(num('cfg-find-max-scrolls', cfg.findMaxScrolls ?? 5))));
+    cfg.preciseScroll = $('cfg-precise-scroll') ? $('cfg-precise-scroll').checked : cfg.preciseScroll !== false;
+    cfg.memory = { enabled: !!($('cfg-memory-enabled') && $('cfg-memory-enabled').checked) };
+    cfg.debugArtifacts = { enabled: !!($('cfg-debug-enabled') && $('cfg-debug-enabled').checked) };
     cfg.privacy.showFirstRunNotice = true;
     return cfg;
   }
@@ -254,7 +280,7 @@ export async function mountStandalonePanel(bridge, opts = {}) {
       const notes = [];
       if (step.verdict === 'deny') notes.push('拒绝');
       else if (step.verdict === 'confirm') notes.push('已确认');
-      if (step.reason && !['allow', 'risk-low'].includes(step.reason)) notes.push(step.reason);
+      if (step.reason && !['allow', 'risk-low'].includes(step.reason)) notes.push(REASON_LABELS[step.reason] || step.reason);
       if (step.sent) notes.push(step.timedOut ? '无画面变化' : '已执行');
       else if (step.verdict === 'allow' && cmd) notes.push('未发送');
       const text = what + (notes.length ? '（' + notes.join(' · ') + '）' : '');
@@ -292,6 +318,11 @@ export async function mountStandalonePanel(bridge, opts = {}) {
     // Standalone panel acts as the host confirm handler: 30s countdown,
     // cancel / confirm / timeout / stop all resolve to false.
     bridge.requestConfirm = (summary, cmd) => requestConfirm(summary, cmd);
+    // Manual canvas/keyboard/text operations rotate the control epoch so any
+    // pending AI ticket is rejected as epoch-changed (§15.1 rule 4).
+    bridge.onManualInput = () => {
+      if (state.ai && typeof state.ai.markManualInput === 'function') state.ai.markManualInput();
+    };
     wireAI(ai);
     if (typeof opts.onAI === 'function') opts.onAI(ai);
     window.phoneBeamAI = ai;
