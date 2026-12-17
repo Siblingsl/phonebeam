@@ -406,31 +406,38 @@
       off.toBlob((blob) => {
         if (!blob) { reject(new Error('capture failed')); return; }
         const finish = (b) => {
-          const dataUrl = URL.createObjectURL(b);
-          let gray = null;
-          if (wantGray) {
-            const small = document.createElement('canvas');
-            const g = 96;
-            const ratio = dw / dh;
-            let gw, gh;
-            if (ratio >= 1) { gw = g; gh = Math.max(1, Math.round(g / ratio)); }
-            else { gh = g; gw = Math.max(1, Math.round(g * ratio)); }
-            small.width = gw;
-            small.height = gh;
-            const sc = small.getContext('2d', { willReadFrequently: true });
-            sc.drawImage(off, 0, 0, gw, gh);
-            const rgba = sc.getImageData(0, 0, gw, gh).data;
-            gray = new Uint8Array(rgba.length / 4);
-            for (let i = 0; i < gray.length; i++) {
-              const r = rgba[i * 4], gch = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
-              gray[i] = Math.round(0.299 * r + 0.587 * gch + 0.114 * b);
+          // The AI engine contract expects an embeddable data URL (`data:image/jpeg;base64,...`),
+          // not a blob: URL: remote OpenAI-compatible gateways reject blob URLs in image_url.
+          const fr = new FileReader();
+          fr.onerror = () => { reject(new Error('capture failed')); off.width = 1; off.height = 1; };
+          fr.onload = () => {
+            const dataUrl = String(fr.result || '');
+            let gray = null;
+            if (wantGray) {
+              const small = document.createElement('canvas');
+              const g = 96;
+              const ratio = dw / dh;
+              let gw, gh;
+              if (ratio >= 1) { gw = g; gh = Math.max(1, Math.round(g / ratio)); }
+              else { gh = g; gw = Math.max(1, Math.round(g * ratio)); }
+              small.width = gw;
+              small.height = gh;
+              const sc = small.getContext('2d', { willReadFrequently: true });
+              sc.drawImage(off, 0, 0, gw, gh);
+              const rgba = sc.getImageData(0, 0, gw, gh).data;
+              gray = new Uint8Array(rgba.length / 4);
+              for (let i = 0; i < gray.length; i++) {
+                const r = rgba[i * 4], gch = rgba[i * 4 + 1], bch = rgba[i * 4 + 2];
+                gray[i] = Math.round(0.299 * r + 0.587 * gch + 0.114 * bch);
+              }
+              small.width = 1;
+              small.height = 1;
             }
-            small.width = 1;
-            small.height = 1;
-          }
-          resolve({ dataUrl, width: dw, height: dh, rotation: state.rotation, seq: state.seq, gray });
-          off.width = 1;
-          off.height = 1;
+            resolve({ dataUrl, width: dw, height: dh, rotation: state.rotation, seq: state.seq, gray });
+            off.width = 1;
+            off.height = 1;
+          };
+          fr.readAsDataURL(b);
         };
         // Hard cap: ≤1.5 MB; re-encode once at lower quality when exceeded.
         if (blob.size > 1.5 * 1024 * 1024) {
