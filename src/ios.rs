@@ -396,6 +396,15 @@ async fn ios_input(
             let y2 = (y + sy * 0.15).clamp(0.0, 1.0);
             swipe_hid(hid, rotation, x1, y1, x2, y2, 240).await
         }
+        ControlMsg::LongPress { x, y, duration_ms } => {
+            let (u, v) = inv_rotate(x, y, rotation);
+            let (px, py) = hid_point(u, v);
+            let dur = duration_ms.clamp(300, 3000);
+            hid.run(Cmd::Touch { contact: true, x: px, y: py }).await?;
+            tokio::time::sleep(Duration::from_millis(dur)).await;
+            hid.run(Cmd::Touch { contact: false, x: px, y: py }).await?;
+            Ok(())
+        }
         ControlMsg::Keyframe => {
             key.store(true, Ordering::Relaxed);
             Ok(())
