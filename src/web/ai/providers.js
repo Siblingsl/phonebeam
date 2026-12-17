@@ -485,7 +485,11 @@ function scoreElement(el, description) {
 
   let score;
   if (label === desc) {
-    score = 1.0;
+    // Prefer a visible text label over an identical accessibility content-desc: promotional
+    // cards/containers often put a short content-desc on a large card, while the real list
+    // item title is a TextView with the same text.
+    const hasExactText = Boolean(el.text) && el.text.toLowerCase().trim() === desc;
+    score = hasExactText ? 1.0 : 0.94;
   } else if (label.includes(desc) || desc.includes(label)) {
     score = 0.8;
   } else {
