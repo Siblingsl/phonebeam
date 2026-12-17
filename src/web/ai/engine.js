@@ -930,6 +930,7 @@ export class PhoneBeamAI {
     let sendFailed = false;
     let checkFrame = null;
     let settle = null;
+    let ticketRefreshed = false;
 
     if (!dryRun && control && !this._cancelled) {
       this._syncHostEvents();
@@ -946,6 +947,7 @@ export class PhoneBeamAI {
         return { ended: false, endTurn: true, changed: false, largeChange: false, ticketRejected: true };
       }
       checkFrame = tv.checkFrame || ticketFrame || frame;
+      ticketRefreshed = Boolean(tv.refreshed);
       if (this._cancelled) {
         return { ended: false, endTurn: true, changed: false, largeChange: false };
       }
@@ -1055,6 +1057,7 @@ export class PhoneBeamAI {
       diff,
       scrolls,
       settleReason,
+      ...(ticketRefreshed ? { ticketRefreshed: true } : {}),
     });
 
     return {
@@ -1235,8 +1238,18 @@ export class PhoneBeamAI {
         this._tickets.setCurrentFrame(current);
       }
     }
-    if (!current) current = this._tickets.currentFrame;
-    const verdict = this._tickets.validateAndConsume(ticket, { frame: current });
+    // A missing capture fails closed as no-frame; never validate against an old bound frame.
+    // §15.1 slow-model path: if the only failed check is ticket age and the
+    // freshly captured frame is unchanged vs the model's snapshot (after epoch,
+    // generation, size, black-frame and MAD checks), spend the old ticket and
+    // mint + consume ONE fresh ticket for this same action. The old ticket can
+    // never be replayed; a changed screen still rejects as stale-coordinates.
+    const verdict = this._tickets.validateAndConsume(ticket, { frame: current, refreshUnchanged: true, now: this._now() });
+    if (verdict.ok && verdict.refreshed && current) {
+      const fresh = this._issueTicket(check || current, this._now());
+      const freshVerdict = this._tickets.validateAndConsume(fresh, { frame: current, now: this._now() });
+      return { ...freshVerdict, refreshed: Boolean(freshVerdict.ok), checkFrame: check };
+    }
     return { ...verdict, checkFrame: check };
   }
 
@@ -1459,6 +1472,7 @@ export class PhoneBeamAI {
       sent: fields.sent ?? false,
       timedOut: fields.timedOut ?? false,
       ...(fields.ticketReason ? { ticketReason: fields.ticketReason } : {}),
+      ...(fields.ticketRefreshed ? { refreshed: true } : {}),
       ...(fields.guard ? { guard: fields.guard } : {}),
       ...(fields.scrolls ? { scrolls: fields.scrolls } : {}),
       ...(fields.settleReason ? { settle: fields.settleReason } : {}),
@@ -1477,6 +1491,7 @@ export class PhoneBeamAI {
       timedOut: fields.timedOut ?? false,
       diff: fields.diff ?? 0,
       ...(fields.ticketReason ? { ticketReason: fields.ticketReason } : {}),
+      ...(fields.ticketRefreshed ? { ticketRefreshed: true } : {}),
       ...(fields.guard ? { guard: fields.guard } : {}),
       ...(fields.scrolls ? { scrolls: fields.scrolls } : {}),
       ...(fields.settleReason ? { settleReason: fields.settleReason } : {}),
