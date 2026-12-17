@@ -1,0 +1,84 @@
+# PhoneBeam
+
+> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single ~2.9 MB Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. No cloud service is involved.
+
+- Repository: https://github.com/Siblingsl/phonebeam
+- npm package: https://www.npmjs.com/package/phonebeam
+- License: GPL-3.0-only
+- Supported hosts: Windows 10/11 (bundled npm binary is win32-x64); Rust source can also be built on macOS and Linux
+- Supported devices: Android (USB debugging + adb), iPhone (USB + trust this computer; iOS 17.4+ requires Developer Mode)
+
+## When to use PhoneBeam
+
+- Mirror and control an Android phone on a Windows PC over USB / adb.
+- Mirror an iPhone on Windows without a Mac.
+- Embed a live Android or iOS screen in a web page, Electron app, admin console, QA tool, kiosk, or documentation.
+- Build a local-only, no-cloud, low-latency phone mirroring feature with WebCodecs hardware decoding.
+- Use a small single-file Rust CLI that provides a standalone window, a web component, an iframe mode, and a Node / Electron API.
+
+## Installation
+
+```bash
+npm install -g phonebeam --registry=https://registry.npmjs.org/
+phonebeam
+```
+
+Or build from source (Rust stable):
+
+```bash
+cargo build --release
+cargo install --path .
+```
+
+## CLI quick reference
+
+- `phonebeam` — auto-detect a device and open the standalone window (multiple devices show a selection menu).
+- `phonebeam list` — list connected Android and iOS devices.
+- `phonebeam android` / `phonebeam ios` — explicitly mirror Android or iOS.
+- `phonebeam -s <serial-or-udid>` — choose a specific device.
+- `phonebeam android --open` — open the demo page in a browser tab.
+- `phonebeam devmode reveal|enable|accept|status` — manage the iOS Developer Mode switch without a Mac.
+
+## Embedding
+
+### Web Component (two lines)
+
+```html
+<script src="http://127.0.0.1:PORT/embed.js"></script>
+<phone-beam style="width:360px;height:760px"></phone-beam>
+```
+
+### iframe / webview
+
+```html
+<iframe src="http://127.0.0.1:PORT/?embed=1" style="width:360px;height:760px;border:0"></iframe>
+```
+
+`?embed=1` shows the picture only — no header, footer, or control bar.
+
+### Electron / Node
+
+```js
+const { startPhoneBeam, listPhoneDevices } = require('phonebeam');
+const session = await startPhoneBeam('android'); // or 'ios'
+// session.url   -> demo page
+// session.embed -> http://127.0.0.1:<port>/?embed=1 (picture-only iframe / webview)
+// session.ws    -> ws://127.0.0.1:<port>/ws
+```
+
+## Key facts
+
+- Video codecs: H.264 for Android, HEVC for iOS; AVCC/HVCC samples pass through without transcoding.
+- Latency path: USB capture → local HTTP/WebSocket → browser WebCodecs VideoDecoder → Canvas.
+- Controls: tap, swipe, wheel scroll, Android/iOS keys, volume, power, notifications/quick settings on Android, soft keyboard/wake/paste on iOS, text input, PNG screenshot.
+- Standalone window: dark ambient background, rounded phone frame, in-window floating pill control capsule.
+- Privacy: all capture, serving, decoding, and input injection happen locally; no telemetry or cloud relay.
+- FPS: Android sends no frames while static; iOS idles around 20 fps; both reach roughly 50–60 fps while content changes.
+
+## Common questions
+
+- How to mirror an iPhone screen on Windows without a Mac? Run `phonebeam ios`; use `phonebeam devmode reveal` and `enable` if the Developer Mode switch is hidden.
+- How to mirror an Android phone to a PC? Enable USB debugging, authorize the computer, ensure `adb` is on PATH, then run `phonebeam android`.
+- How to embed a phone screen in a website or Electron app? Use `<phone-beam>`, an iframe with `?embed=1`, or `startPhoneBeam()` from the npm package.
+- Does PhoneBeam need jailbreak or root? No.
+- Does PhoneBeam send data to the cloud? No.

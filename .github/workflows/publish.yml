@@ -1,0 +1,85 @@
+name: Publish to npm
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test and build
+        run: |
+          cargo test --release
+          cargo build --release
+
+      - name: Publish to npm
+        shell: pwsh
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          $registry = "https://registry.npmjs.org/"
+          $local = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $latest = ""
+          try {
+            $out = & npm view phonebeam version --registry $registry 2>$null
+            if ($LASTEXITCODE -eq 0 -and $out) { $latest = ($out | Select-Object -First 1).ToString().Trim() }
+          } catch {}
+
+          function Is-Greater([string]$a, [string]$b) {
+            $pa = $a.Split('.') | ForEach-Object { [int]($_ -replace '[^0-9].*$', '') }
+            $pb = $b.Split('.') | ForEach-Object { [int]($_ -replace '[^0-9].*$', '') }
+            for ($i = 0; $i -lt 3; $i++) {
+              $x = if ($i -lt $pa.Count) { $pa[$i] } else { 0 }
+              $y = if ($i -lt $pb.Count) { $pb[$i] } else { 0 }
+              if ($x -gt $y) { return $true }
+              if ($x -lt $y) { return $false }
+            }
+            return $false
+          }
+
+          $bumped = $false
+          if (-not $latest -or -not (Is-Greater $local $latest)) {
+            & npm version patch --no-git-tag-version
+            if ($LASTEXITCODE -ne 0) { throw "npm version failed" }
+            $bumped = $true
+            $local = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          }
+
+          Write-Host "Publishing phonebeam@$local (npm latest: $latest)"
+          & npm publish --registry $registry
+          if ($LASTEXITCODE -ne 0) { throw "npm publish failed" }
+
+          if ($bumped) {
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json
+            & git diff --cached --quiet
+            if ($LASTEXITCODE -ne 0) {
+              git commit -m "chore: release v$local [skip ci]"
+              git push
+            }
+          }

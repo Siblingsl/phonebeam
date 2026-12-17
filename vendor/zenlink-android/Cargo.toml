@@ -1,0 +1,9 @@
+[package]
+name = "zenlink-android"
+version = "2.5.17"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "ZenLink Android: ADB host protocol client, device discovery and naming, scrcpy server pin."
+
+[dependencies]
+log = "0.4"

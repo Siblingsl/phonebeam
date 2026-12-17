@@ -1,0 +1,31 @@
+[package]
+name = "phonebeam"
+version = "0.1.0"
+edition = "2021"
+description = "PhoneBeam — fast Android / iOS screen mirroring sidecar: one-command CLI, dark single-window mirror with rounded picture frame and floating pill control capsule, and drop-in web component / npm package for any project"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "phonebeam"
+path = "src/main.rs"
+
+[dependencies]
+zenlink-core = { path = "vendor/zenlink-core" }
+zenlink-android = { path = "vendor/zenlink-android" }
+zenlink-apple = { path = "vendor/zenlink-apple" }
+idevice = { version = "=0.1.68", default-features = false, features = ["ring", "amfi", "usbmuxd"] }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "io-util"] }
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+log = "0.4"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

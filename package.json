@@ -1,0 +1,57 @@
+{
+  "name": "phonebeam",
+  "version": "0.1.1",
+  "description": "PhoneBeam — open-source Android & iOS screen mirroring and control for Windows, browser and Electron: one-command Rust CLI, standalone window, embeddable Web Component / iframe, local WebCodecs streaming over USB.",
+  "license": "GPL-3.0-only",
+  "main": "npm/index.js",
+  "types": "npm/index.d.ts",
+  "bin": {
+    "phonebeam": "npm/cli.js"
+  },
+  "files": [
+    "npm/",
+    "README.md",
+    "README.en.md",
+    "llms.txt",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "node scripts/prepack.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "phonebeam",
+    "android-screen-mirroring",
+    "ios-screen-mirroring",
+    "iphone-screen-mirroring",
+    "iphone-mirror-windows",
+    "mirror-iphone-without-mac",
+    "android-screen-mirroring-windows",
+    "phone-screen-mirroring",
+    "screen-mirroring",
+    "screen-mirroring-cli",
+    "usb-screen-mirroring",
+    "phone-control",
+    "remote-control",
+    "webcodecs",
+    "electron",
+    "web-component",
+    "embed-phone-screen",
+    "iframe",
+    "adb",
+    "rust",
+    "cli",
+    "windows",
+    "remote-display"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Siblingsl/phonebeam.git"
+  },
+  "homepage": "https://github.com/Siblingsl/phonebeam#readme",
+  "bugs": {
+    "url": "https://github.com/Siblingsl/phonebeam/issues"
+  }
+}
