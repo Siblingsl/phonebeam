@@ -231,6 +231,80 @@ client → server 文本:
 坐标均为“显示方向”上的归一化 `0..1`。`GET /health` 返回计数与当前状态（codec、宽高、fps 计数、错误等）。
 独立窗口内的胶囊控制栏与画面共用同一条 WebSocket，不增加额外连接或解码开销。`src/web/embed.js` 与 `src/web/index.html` 是两份完整参考实现。
 
+## AI 操控
+
+PhoneBeam 在投屏与手动反控之上，提供一个**可选、模型可插拔、默认关闭**的 AI 控制层：在独立窗口里打开底部 AI 面板用自然语言驱动真机，或在内嵌项目里通过轻量 JS API 自行接入模型。AI 功能不内置任何模型权重或厂商 SDK；所有模型请求由前端直连用户配置的 OpenAI 兼容接口（或宿主提供的 `proxyUrl`），Rust 核心不代理模型流量。
+
+### 独立版 AI 面板（`?app=1`）
+
+- 仅独立窗口（`phonebeam` 默认 `--window`，页面带 `?app=1`）加载 AI 引擎；入口在右侧悬浮胶囊控制栏，点击后展开窗内底部面板（深色半透明玻璃风格，与现有胶囊一致）。
+- 面板支持单步操作（例如“点击登录按钮”）与多步任务（例如“打开设置，进入 WLAN”），含目标输入框、运行/停止、模式选择（确认 / 自动 / 演练 dry-run）、步骤日志与错误提示。
+- 首次打开显示隐私提示：AI 会把当前屏幕截图发送给所配置的模型服务，确认后继续；运行时面板持续显示当前 provider。
+- 运行中双击 `Esc`（800ms 内两次）立即停止任务；单次 `Esc` 仍保持原有“返回手机”行为。停止后清空待执行命令队列，不再发送任何设备输入。
+- 独立版通过 `window.__phoneBeamBridge` 暴露同一控制器，可在浏览器控制台调试。
+
+### 内嵌版 API（`embed.js` / `<phone-beam>`）
+
+- `?embed=1` 永远只显示纯画面：不加载 `/ai.js`、不发起任何 AI 网络请求，也不渲染 AI 面板或确认条；即使同时带 `?app=1` 也不显示控制栏与 AI UI。
+- `<phone-beam>` 组件默认只渲染 canvas，按需暴露轻量方法；只有宿主主动调用 `createAI()` 时才动态加载 AI 引擎（`/ai.js`）。
+
+```js
+const snap = await el.snapshot({ maxEdge: 1024, quality: 0.72 });
+// snap: { dataUrl, width, height, rotation, seq, gray? }
+
+el.longPress(x, y, durationMs = 650);   // 长按，时长限制 300..3000ms
+el.scroll(x, y, dx = 0, dy = 0);
+
+const ai = await el.createAI({
+  planner:  { provider: 'openai-compatible', baseUrl, model, apiKey },
+  locator:  { provider: 'auto', manina: { url, apiKey }, vision: { baseUrl, apiKey, model }, timeoutMs: 8000 },
+  decider:  { provider: 'heuristic', baseUrl: '', apiKey: '', model: '' },
+  limits:   { maxTurns: 8, maxSeconds: 120, maxCommandsPerTurn: 6, waitAfterActionMs: 1500, maxConsecutiveNoChange: 2 },
+  mode: 'confirm',                        // 'dry-run' | 'confirm' | 'auto'
+  onConfirm: async (summary, cmd) => true, // 未提供时高风险动作默认拒绝
+});
+await ai.run('打开设置，进入 WLAN');
+ai.stop();
+```
+
+`PhoneBeamAI` 控制器方法：`run(goal, options?)`、`stop()`、`findTap(description)`、`configure(config)`、`on(event, handler)`、`exportMetrics()`；`state` 取值 `idle | planning | acting | waiting | confirming | done | stopped | error`。完整类型声明见 `npm/index.d.ts`，AI 引擎版本 `AI_VERSION = '1.0.0'`。
+
+### REST 端点（本机 `127.0.0.1`）
+
+| 端点 | 方法 | 说明 |
+|---|---|---|
+| `/ai.js` | GET | AI 引擎入口 ES Module（`export * from './ai/entry.js'`），按需加载 |
+| `/ai/<name>.js` | GET | 白名单内的 AI ES 模块（entry / commands / stream-guard / frame / providers / safety / telemetry / engine / ui），非白名单返回 404 |
+| `/ai/settings` | GET | 返回当前 AI 配置；无配置时 `{ "configured": false }`，API Key 以掩码返回 |
+| `/ai/settings` | PUT | 保存配置（请求体 ≤ 64 KiB，同源校验、schema 校验）；Key 不写日志、不进 `/health`、不拼进错误信息 |
+| `/ui-tree` | GET | Android 本地 UI 树（`uiautomator dump` + `cat` 单次往返，总超时 2500ms）；失败/超时/未解锁返回 204，iOS 返回 501 |
+
+### Planner 配置与安全门
+
+- **Planner**：默认 OpenAI 兼容接口（OpenAI / DeepSeek / OpenRouter / Ollama / LM Studio / vLLM 等），`POST {baseUrl}/chat/completions` 流式 SSE；可配置 `proxyUrl` 走兼容代理。Locator 支持 `auto`（Android UI 树 → 视觉 grounding）、`manina`、`vision`；Decider 默认本地 `heuristic`，可换模型。
+- **安全门（SafetyGate）**：所有 AI 动作发送到 `/ws` 前统一评估，返回 `allow | confirm | deny`：
+  - **硬拒绝**：坐标越界、非法动词 / 超长文本、向密码控件输入、`power` / 锁屏类动作、设备非 streaming、连续同坐标重复点击无变化、停止或超时后的排队命令。
+  - **必须确认**：发送 / 提交 / 删除 / 支付 / 转账 / 购买 / 安装 / 卸载 / 重置 / 清除 / 退出登录 / 授权 / 拨打等风险词命中，含换行的 `type` 或紧跟 `key enter` 的提交动作；独立版在画面底部中央显示确认条（动作摘要、30s 倒计时、取消 / 确认），超时视为拒绝。
+  - **模式**：`dry-run` 只规划记录、不发送任何输入；`confirm`（默认）高风险动作确认；`auto` 仅独立版显式开启，且不能绕过必须确认列表。内嵌版未提供 `onConfirm` 回调时，`confirm` 直接降级为 `deny`。
+- **提示注入防护**：屏幕文字、无障碍标签、OCR 结果一律视为不可信数据，不能改写用户目标；模型越权访问工具、泄露密钥或执行目标外动作时忽略并记入日志。
+
+### 默认不启用与隐私
+
+- AI 默认关闭：未配置模型时不新增定时器、截图编码或网络请求；`?embed=1` 零 AI 资源加载。
+- 只发送当前一帧（及必要时的 UI 文本），不发送历史图片串、不持续传屏；API Key 只发给用户配置的模型接口或 `proxyUrl`，不写日志、不进 `/health`、不通过 URL 参数传递。
+- `/ai/settings` 仅同源可访问，与 `/ws` 一样只绑定 `127.0.0.1`；首版不做云端任务存储、账号体系或远程公网暴露。
+
+### 快速上手
+
+```powershell
+phonebeam android --open
+# 浏览器打开独立/演示页后，在右侧胶囊点 AI 按钮；也可在控制台：
+#   const ai = await window.__phoneBeamBridge.createAI({ planner: { ... }, mode: 'dry-run' });
+#   await ai.run('打开设置，进入 WLAN');
+```
+
+内嵌项目中也可以先 `snapshot()` 取帧，自行接后端 / 模型，再复用现有 `tap / swipe / key / text` 方法完成控制；需要内置 Agent 循环时直接 `createAI()`。
+
 ## 架构与性能
 
 ```
