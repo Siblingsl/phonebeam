@@ -410,7 +410,7 @@ export class PhoneBeamAI {
       if (!parsed.ok) {
         this._recordStep({
           turn, line, cmd: null, verdict: 'deny', reason: parsed.error,
-          source: null, target: null, sent: false, changed: false, timedOut: false, diff: 0,
+          source: null, target: null,
         });
         return { stop: false };
       }
@@ -476,7 +476,7 @@ export class PhoneBeamAI {
         this._emit('say', { text: cmd.text, turn });
         this._recordStep({
           turn, line: cmd.raw, cmd, verdict: 'allow', reason: 'say',
-          source: null, target: null, sent: false, changed: false, timedOut: false, diff: 0,
+          source: null, target: null,
         });
         return { ended: false, endTurn: false, changed: false, largeChange: false };
       }
@@ -485,7 +485,7 @@ export class PhoneBeamAI {
         // The single `done` event is emitted once with the RunResult after the loop ends.
         this._recordStep({
           turn, line: cmd.raw, cmd, verdict: 'allow', reason: 'done',
-          source: null, target: null, sent: false, changed: false, timedOut: false, diff: 0,
+          source: null, target: null,
         });
         return { ended: true, status: 'done', summary: cmd.summary, changed: false, largeChange: false };
       }
@@ -493,7 +493,7 @@ export class PhoneBeamAI {
       case 'wait': {
         this._recordStep({
           turn, line: cmd.raw, cmd, verdict: 'allow', reason: 'wait',
-          source: null, target: null, sent: false, changed: false, timedOut: false, diff: 0,
+          source: null, target: null,
         });
         if (cmd.ms > 0 && !this._cancelled) {
           await this._sleep(Math.min(cmd.ms, 10000));
@@ -510,7 +510,7 @@ export class PhoneBeamAI {
           verdict: located ? 'allow' : 'deny',
           reason: located ? 'located' : 'not-found',
           source: located ? located.source : null,
-          target: located, sent: false, changed: false, timedOut: false, diff: 0,
+          target: located,
         });
         return { ended: false, endTurn: false, changed: false, largeChange: false };
       }
@@ -566,7 +566,7 @@ export class PhoneBeamAI {
     if (!located) {
       this._recordStep({
         turn, line: cmd.raw, cmd, verdict: 'deny', reason: 'not-found',
-        source: null, target: null, sent: false, changed: false, timedOut: false, diff: 0,
+        source: null, target: null,
       });
       // Target missing: end the turn so the next turn re-plans from a fresh frame.
       return { ended: false, endTurn: true, changed: false, largeChange: false };
@@ -576,7 +576,7 @@ export class PhoneBeamAI {
     if (located.password) {
       this._recordStep({
         turn, line: cmd.raw, cmd, verdict: 'deny', reason: 'password-field',
-        source: located.source, target: located, sent: false, changed: false, timedOut: false, diff: 0,
+        source: located.source, target: located,
       });
       return { ended: true, status: 'denied', summary: '', changed: false, largeChange: false };
     }
@@ -592,8 +592,7 @@ export class PhoneBeamAI {
       if (checkFrame.seq !== frame.seq && diff >= 2) {
         this._recordStep({
           turn, line: cmd.raw, cmd, verdict: 'deny', reason: 'stale-coordinates',
-          source: located.source, target: located, sent: false,
-          changed: false, timedOut: false, diff,
+          source: located.source, target: located, diff,
         });
         return { ended: false, endTurn: true, changed: false, largeChange: false };
       }
@@ -665,7 +664,7 @@ export class PhoneBeamAI {
     if (verdict.verdict === 'deny') {
       this._recordStep({
         turn, line: (recordCmd || cmd).raw, cmd: recordCmd || cmd, verdict: 'deny', reason: verdict.reason,
-        source: source || null, target, sent: false, changed: false, timedOut: false, diff: 0,
+        source: source || null, target,
       });
       // Reject / deny cancels the rest of this turn (doc §5.9).
       return { ended: true, status: 'denied', summary: '', changed: false, largeChange: false };
@@ -683,7 +682,7 @@ export class PhoneBeamAI {
         this._recordStep({
           turn, line: (recordCmd || cmd).raw, cmd: recordCmd || cmd, verdict: 'deny',
           reason: decision.timeout ? 'confirm-timeout' : 'confirm-rejected',
-          source: source || null, target, sent: false, changed: false, timedOut: false, diff: 0,
+          source: source || null, target,
         });
         return { ended: true, status: 'denied', summary: '', changed: false, largeChange: false };
       }
@@ -713,10 +712,6 @@ export class PhoneBeamAI {
         reason: 'ws-not-open',
         source: source || null,
         target,
-        sent: false,
-        changed: false,
-        timedOut: false,
-        diff: 0,
       });
       return { ended: true, status: 'error', summary: '', changed: false, largeChange: false };
     }
@@ -861,10 +856,10 @@ export class PhoneBeamAI {
       reason: fields.reason,
       source: fields.source,
       target: fields.target,
-      sent: fields.sent,
-      changed: fields.changed,
-      timedOut: fields.timedOut,
-      diff: fields.diff,
+      sent: fields.sent ?? false,
+      changed: fields.changed ?? false,
+      timedOut: fields.timedOut ?? false,
+      diff: fields.diff ?? 0,
     };
     this._steps.push(step);
     this._emit('step', step);
