@@ -172,6 +172,106 @@ test('§15.1 generation-changed: frame generation bump during confirm rejects th
   assert.ok(result.steps.some((s) => s.reason === 'generation-changed'));
 });
 
+test('§15.1 slow model: expired ticket on an unchanged fresh frame is refreshed once and executes', async () => {
+  let offset = 0;
+  let capCount = 0;
+  const fA = makeFrame(1, 100);
+  const plan = scriptedFetch([['tap 0.5 0.5'], ['done "ok"']]);
+  const host = makeHost({
+    fetch: plan,
+    capture: () => {
+      capCount += 1;
+      if (capCount === 2) offset = 3101; // planner response took > 3000ms (clock keeps advancing)
+      return fA;
+    },
+  });
+  const ai = new PhoneBeamAI(host, SSE);
+  ai._now = () => Date.now() + offset;
+  configure(ai);
+  const result = await ai.run('tap');
+  assert.equal(result.status, 'done');
+  assert.equal(host.sent.length, 1, 'unchanged screen refreshes the ticket and sends the action');
+  const step = result.steps.find((s) => s.sent === true);
+  assert.ok(step, 'executed step recorded');
+  assert.equal(step.ticketRefreshed, true);
+  assert.equal(ai.ticketMetrics['expired-ticket'] ?? 0, 0, 'refresh is not counted as an expired rejection');
+});
+
+test('§15.1 slow model: expired ticket on a changed fresh frame is still rejected stale-coordinates', async () => {
+  let offset = 0;
+  let capCount = 0;
+  const fA = makeFrame(1, 100);
+  const fB = makeFrame(2, 200);
+  const plan = scriptedFetch([['tap 0.5 0.5'], ['done "ok"']]);
+  const host = makeHost({
+    fetch: plan,
+    capture: () => {
+      capCount += 1;
+      if (capCount === 1) return fA;
+      if (capCount === 2) offset = 3101; // slow model, then screen changed
+      return fB;
+    },
+  });
+  const ai = new PhoneBeamAI(host, SSE);
+  ai._now = () => Date.now() + offset;
+  configure(ai);
+  const result = await ai.run('tap');
+  assert.equal(result.status, 'done');
+  assert.equal(host.sent.length, 0, 'changed screen must never be clicked with old coordinates');
+  const stale = result.steps.find((s) => s.reason === 'stale-coordinates');
+  assert.ok(stale, 'stale-coordinates rejection recorded');
+  assert.equal(stale.sent, false);
+  assert.equal(stale.ticketRefreshed, undefined);
+  assert.ok((ai.ticketMetrics['stale-coordinates'] || 0) >= 1);
+  assert.equal(ai.ticketMetrics['expired-ticket'] ?? 0, 0);
+});
+
+test('§15.1 slow model: expired ticket cannot refresh after manual takeover (epoch changed)', async () => {
+  let offset = 0;
+  let capCount = 0;
+  let ai = null;
+  const fA = makeFrame(1, 100);
+  const plan = scriptedFetch([['tap 0.5 0.5'], ['done "ok"']]);
+  const host = makeHost({
+    fetch: async (...args) => {
+      ai.markManualInput(); // user touches the canvas while the slow model is thinking
+      return plan(...args);
+    },
+    capture: () => {
+      capCount += 1;
+      if (capCount === 2) offset = 3101;
+      return fA;
+    },
+  });
+  ai = new PhoneBeamAI(host, SSE);
+  ai._now = () => Date.now() + offset;
+  configure(ai);
+  const result = await ai.run('tap');
+  assert.equal(result.status, 'done');
+  assert.equal(host.sent.length, 0, 'manual takeover during a slow response must still block dispatch');
+  assert.ok(result.steps.some((s) => s.reason === 'epoch-changed'));
+  assert.equal(ai.ticketMetrics['expired-ticket'] ?? 0, 0);
+});
+
+test('§15.1 fresh capture failure fails closed with no-frame (never reuses a previous frame)', async () => {
+  let capCount = 0;
+  const fA = makeFrame(1, 100);
+  const plan = scriptedFetch([['tap 0.5 0.5'], ['done "ok"']]);
+  const host = makeHost({
+    fetch: plan,
+    capture: () => {
+      capCount += 1;
+      return capCount === 2 ? null : fA; // only the pre-action fresh capture fails
+    },
+  });
+  const ai = new PhoneBeamAI(host, SSE);
+  configure(ai);
+  const result = await ai.run('tap');
+  assert.equal(result.status, 'done');
+  assert.equal(host.sent.length, 0);
+  assert.ok(result.steps.some((s) => s.reason === 'no-frame'));
+});
+
 test('§15.1 black-frame: an all-black current frame rejects the action', async () => {
   const fBlack = makeFrame(2, 0);
   let capCount = 0;
