@@ -71,6 +71,11 @@ pub fn validate_and_normalize(input: &Value) -> Result<Value, String> {
         ("limits", Kind::Obj),
         ("mode", Kind::Str),
         ("privacy", Kind::Obj),
+        ("memory", Kind::Obj),
+        ("debugArtifacts", Kind::Obj),
+        ("preciseScroll", Kind::Bool),
+        ("findMaxScrolls", Kind::Num),
+        ("annotate", Kind::Str),
     ];
     for (key, kind) in top_schema {
         match root.get(*key) {
@@ -111,6 +116,7 @@ pub fn validate_and_normalize(input: &Value) -> Result<Value, String> {
             ("manina", Kind::Obj),
             ("vision", Kind::Obj),
             ("timeoutMs", Kind::Num),
+            ("annotate", Kind::Str),
         ];
         let mut loc = check_object(locator, schema, "locator")?;
         if let Some(manina) = loc.get("manina").and_then(|v| v.as_object()) {
@@ -169,6 +175,20 @@ pub fn validate_and_normalize(input: &Value) -> Result<Value, String> {
             Value::Object(check_object(privacy, schema, "privacy")?),
         );
     }
+    if let Some(memory) = out.get("memory").and_then(|v| v.as_object()) {
+        let schema: &[(&str, Kind)] = &[("enabled", Kind::Bool)];
+        out.insert(
+            "memory".into(),
+            Value::Object(check_object(memory, schema, "memory")?),
+        );
+    }
+    if let Some(debug) = out.get("debugArtifacts").and_then(|v| v.as_object()) {
+        let schema: &[(&str, Kind)] = &[("enabled", Kind::Bool)];
+        out.insert(
+            "debugArtifacts".into(),
+            Value::Object(check_object(debug, schema, "debugArtifacts")?),
+        );
+    }
 
     // `mode` enum.
     let mode_valid = match out.get("mode") {
@@ -221,6 +241,39 @@ fn check_object(
     }
     Ok(out)
 }
+
+/// Directory holding optional per-device layout memory (sibling of the config file).
+pub fn config_dir() -> PathBuf {
+    config_path()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// True only when the user explicitly enabled local layout memory (`memory.enabled === true`).
+pub fn memory_enabled() -> bool {
+    read_config()
+        .ok()
+        .and_then(|c| c.get("memory").and_then(|m| m.get("enabled")).and_then(|v| v.as_bool()))
+        .unwrap_or(false)
+}
+
+/// True only when the user explicitly enabled step debug artifacts (`debugArtifacts.enabled === true`).
+pub fn debug_artifacts_enabled() -> bool {
+    read_config()
+        .ok()
+        .and_then(|c| {
+            c.get("debugArtifacts")
+                .and_then(|m| m.get("enabled"))
+                .and_then(|v| v.as_bool())
+        })
+        .unwrap_or(false)
+}
+
+/// Test-only serialization lock: config path/env is process-global, so tests that touch the
+/// config file must hold this to avoid env leakage between parallel cases.
+#[cfg(test)]
+pub static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Read the current config; a missing file reports `{"configured": false}`.
 pub fn read_config() -> Result<Value, String> {
@@ -342,10 +395,30 @@ mod tests {
 
     #[test]
     fn path_respects_env_override() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("PHONEBEAM_AI_CONFIG", "C:/tmp/phonebeam/ai.json");
         let p = config_path();
         assert_eq!(p, PathBuf::from("C:/tmp/phonebeam/ai.json"));
         std::env::remove_var("PHONEBEAM_AI_CONFIG");
+    }
+
+    #[test]
+    fn memory_and_debug_artifact_flags_default_off() {
+        let out = validate_and_normalize(&json!({ "memory": { "enabled": true }, "debugArtifacts": { "enabled": true } }))
+            .expect("memory/debugArtifacts objects should pass");
+        assert_eq!(out["memory"]["enabled"], Value::Bool(true));
+        assert_eq!(out["debugArtifacts"]["enabled"], Value::Bool(true));
+
+        // A fresh empty config resolves both flags to disabled.
+        let empty = validate_and_normalize(&json!({})).unwrap();
+        assert!(empty.get("memory").is_none());
+        assert!(empty.get("debugArtifacts").is_none());
+    }
+
+    #[test]
+    fn rejects_unknown_memory_nested_field() {
+        let input = json!({ "memory": { "enabled": true, "evil": 1 } });
+        assert!(validate_and_normalize(&input).is_err());
     }
 
     #[test]
