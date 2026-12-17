@@ -1,6 +1,6 @@
 {
   "name": "phonebeam",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "PhoneBeam — open-source Android & iOS screen mirroring and control for Windows, browser and Electron: one-command Rust CLI, standalone window, embeddable Web Component / iframe, local WebCodecs streaming over USB.",
   "license": "GPL-3.0-only",
   "main": "npm/index.js",
