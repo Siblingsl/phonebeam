@@ -74,7 +74,7 @@ OPTIONS:
     --port <n>                   本地服务端口，默认 0（系统分配）
     --max-size <px>              Android 最长边像素，0 = 原生分辨率，默认 1600
     --bit-rate <bps>             Android 视频码率，默认 8000000
-    --fps <n>                    Android 帧率上限，默认 60
+    --fps <n>                    Android 帧率上限，默认 0（不限制，跟随设备刷新率；100 等可手动设上限）
     --open                       就绪后在默认浏览器打开演示页
     --window                     就绪后弹出贴合手机比例的独立窗口（Chrome/Edge --app，无地址栏，默认用于无参数启动）
     --json                       list 输出 JSON
@@ -105,7 +105,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         port: 0,
         max_size: 1600,
         bit_rate: 8_000_000,
-        fps: 60,
+        fps: 0,
         open: false,
         window: false,
         json: false,
