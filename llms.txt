@@ -1,6 +1,6 @@
 # PhoneBeam
 
-> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single ~3.0 MB Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. Frontend assets are minified into `src/web/dist` (107 KB total; AI JS 58.2 KB uncompressed / 20.1 KB gzip) and embedded at build time. No cloud service is involved.
+> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single ~3.0 MB Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. Frontend assets are minified into `src/web/dist` (150.6 KB total; AI JS 97.2 KB uncompressed / 33.0 KB gzip) and embedded at build time. No cloud service is involved.
 
 - Repository: https://github.com/Siblingsl/phonebeam
 - npm package: https://www.npmjs.com/package/phonebeam
@@ -84,17 +84,21 @@ The AI control layer is optional, model-pluggable, and disabled by default. No m
 - `stop()`: cancel the run; aborts in-flight fetch, clears the pending command queue, sends no further `/ws` messages.
 - `findTap(description)` → `Promise<{ x, y, source } | null>`; `configure(config)`, `on(event, handler)` (events: `state | step | confirm | error | done`), `exportMetrics()`.
 - `state`: `idle | planning | acting | waiting | confirming | done | stopped | error`.
-- Config: `{ planner: { provider, baseUrl, apiKey, model, temperature?, maxTokens?, proxyUrl? }, locator: { provider, manina: { url, apiKey }, vision: { baseUrl, apiKey, model, maxTokens? }, timeoutMs? }, decider: { provider, baseUrl, apiKey, model }, limits: { maxTurns, maxSeconds, maxCommandsPerTurn, waitAfterActionMs, maxConsecutiveNoChange }, mode, privacy?, onConfirm? }`.
-- Default limits: `maxTurns 8`, `maxSeconds 120`, `maxCommandsPerTurn 6`, `waitAfterActionMs 1500`, `maxConsecutiveNoChange 2`.
-- Safety: every action passes SafetyGate (`allow | confirm | deny`). Missing `onConfirm` in embedded mode means `confirm` degrades to `deny`. `dry-run` sends no device input. `power`/lock actions, password-field input, out-of-range coordinates, and post-stop queued commands are hard-denied. AI commands do not expose the `power` key.
+- Config: `{ planner: { provider, baseUrl, apiKey, model, temperature?, maxTokens?, proxyUrl? }, locator: { provider, manina: { url, apiKey }, vision: { baseUrl, apiKey, model, maxTokens? }, timeoutMs?, annotate? }, decider: { provider, baseUrl, apiKey, model }, limits: { maxTurns, maxSeconds, maxCommandsPerTurn, waitAfterActionMs, maxConsecutiveNoChange }, mode, privacy?, onConfirm?, preciseScroll?, findMaxScrolls?, memory?: { enabled? }, debugArtifacts?: { enabled? } }`.
+- Default limits: `maxTurns 8`, `maxSeconds 120`, `maxCommandsPerTurn 6`, `waitAfterActionMs 1500`, `maxConsecutiveNoChange 2`; `preciseScroll` defaults to `true`, `findMaxScrolls` defaults to `5`, `annotate` defaults to `none`, and `memory.enabled` / `debugArtifacts.enabled` default to `false`.
+- Control consistency (§15): single-use frame tickets (3000ms max age, control epoch/frame generation/size checks, MAD ≥ 12 ignoring top 5% status bar, black-frame rejection); RepeatGuard blocks repeated unchanged actions and LoopGuard blocks A→B→A→B ping-pong; post-action settle waits for a new frame plus 320ms quiet window; `find_tap` paginates with bounded scrolls; vertical swipe/scroll is clamped to ±0.245 unless `preciseScroll:false`; `type` is capped at 128 UTF-16 code units with newlines/control chars rejected; `pinch CX CY R1 R2 [MS]` is Android-only (iOS returns explicit unsupported); optional `none/grid/som` annotation applies only to the model copy.
+- Safety: every action passes SafetyGate (`allow | confirm | deny`). Missing `onConfirm` in embedded mode means `confirm` degrades to `deny`. `dry-run` sends no device input (including no pagination scrolls). `power`/lock actions, password-field input, out-of-range coordinates, and post-stop queued commands are hard-denied. AI commands do not expose the `power` key.
+- Privacy defaults: memory and debug-artifact features are off; their HTTP endpoints return 403 with zero files/directories when off, and JS clients perform zero fetch/post. When memory is enabled, device ids are stored as salted hashes and sensitive content is rejected; debug artifact text secrets are rejected/stripped.
 - AI engine version: `AI_VERSION = '1.0.0'`; TypeScript types in `npm/index.d.ts`.
 
 ### REST endpoints (bound to `127.0.0.1`)
 
 - `GET /ai.js` — AI engine entry ES module (`export * from './ai/entry.js'`), CORS-enabled for host loading.
-- `GET /ai/<name>.js` — whitelisted AI ES modules: `entry`, `commands`, `stream-guard`, `frame`, `providers`, `safety`, `telemetry`, `engine`, `ui`; non-whitelisted names return 404.
+- `GET /ai/<name>.js` — whitelisted AI ES modules: `entry`, `commands`, `stream-guard`, `frame`, `providers`, `safety`, `telemetry`, `engine`, `ui`, `ticket`, `guards`, `settle`, `find`, `annotate`, `memory`, `debug-artifacts`; non-whitelisted names return 404.
 - `GET /ai/settings` — current AI config; `{ "configured": false }` when unset; API keys are masked in the response.
 - `PUT /ai/settings` — save config; body ≤ 64 KiB, same-origin only, schema-validated; keys are never logged, put in `/health`, or embedded in errors.
+- `GET/POST/PUT/DELETE /ai/memory` — per-app local layout memory; off by default (403, zero writes); when enabled stores hashed device ids, ≤128 KiB per device, revision/locked conflicts 409, sensitive content rejected.
+- `POST /ai/debug-artifacts` — step debug artifacts; off by default (403, zero directories); when enabled writes `%TEMP%/phonebeam-ai-debug/<runId>/` with filename allowlist, path-traversal/secret-text rejection, retains latest 10 runs / ≤50 MiB.
 - `GET /ui-tree` — Android only; one `uiautomator dump` + `cat` round trip, 2500ms total timeout; failure/timeout/locked screen returns 204, iOS returns 501.
 
 ### Planner / locator providers
