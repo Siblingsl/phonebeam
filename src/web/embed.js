@@ -381,6 +381,12 @@
       octx.save();
       octx.translate(dstW / 2, dstH / 2);
       octx.rotate((rotation * Math.PI) / 180);
+      // Scale the full-resolution source canvas into the snapshot canvas.
+      const swap = ((rotation % 360) + 360) % 360 === 90 || ((rotation % 360) + 360) % 360 === 270;
+      const dispW = swap ? src.height : src.width;
+      const dispH = swap ? src.width : src.height;
+      const scale = Math.min(dstW / dispW, dstH / dispH);
+      octx.scale(scale, scale);
       octx.drawImage(src, -src.width / 2, -src.height / 2);
       octx.restore();
     }
