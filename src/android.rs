@@ -22,7 +22,7 @@ use zenlink_android::mirror::{Mirror, Packet, VideoOptions, CODEC_H264, CODEC_H2
 use zenlink_core::nal::{annexb_to_lengths, avcc_from_annexb, hvcc_from_annexb};
 
 use crate::codec;
-use crate::session::{ControlMsg, DeviceEntry, Hub, StreamItem, VideoConfig};
+use crate::session::{gestures_for, ControlMsg, DeviceEntry, Hub, StreamItem, VideoConfig};
 
 /// The scrcpy server matching the client protocol (same pin as the vendored crate).
 const SCRCPY_SERVER: &[u8] =
@@ -326,7 +326,53 @@ fn make_config(
         height,
         description: codec::b64(&description),
         rotation: 0,
+        gestures: gestures_for("android"),
     })
+}
+
+/// One two-pointer pinch event before pixel conversion (normalized 0..1 picture coordinates).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PinchEvent {
+    pub action: u8,
+    pub pointer: i64,
+    pub u: f32,
+    pub v: f32,
+}
+
+/// Builds the two-finger absolute-coordinate trajectory for a pinch: fingers start opposite each
+/// other on a horizontal line through `(cx, cy)` at radius `r1`, then move symmetrically to
+/// radius `r2`. Pure geometry so it can be tested without a live control socket.
+fn pinch_trajectory(cx: f32, cy: f32, r1: f32, r2: f32, steps: u64) -> Vec<PinchEvent> {
+    let cx = cx.clamp(0.0, 1.0);
+    let cy = cy.clamp(0.0, 1.0);
+    let r1 = r1.clamp(0.0, 0.5);
+    let r2 = r2.clamp(0.0, 0.5);
+    let steps = steps.max(1);
+    let mut out = Vec::with_capacity((2 + 2 * steps as usize + 2) * 2);
+    let clamp01 = |t: f32| t.clamp(0.0, 1.0);
+    let down_a = PinchEvent { action: control::ACTION_DOWN, pointer: control::POINTER_ID_PINCH_A, u: clamp01(cx + r1), v: clamp01(cy) };
+    let down_b = PinchEvent { action: control::ACTION_DOWN, pointer: control::POINTER_ID_PINCH_B, u: clamp01(cx - r1), v: clamp01(cy) };
+    out.push(down_a);
+    out.push(down_b);
+    for i in 1..=steps {
+        let t = i as f32 / steps as f32;
+        let r = r1 + (r2 - r1) * t;
+        out.push(PinchEvent {
+            action: control::ACTION_MOVE,
+            pointer: control::POINTER_ID_PINCH_A,
+            u: clamp01(cx + r),
+            v: clamp01(cy),
+        });
+        out.push(PinchEvent {
+            action: control::ACTION_MOVE,
+            pointer: control::POINTER_ID_PINCH_B,
+            u: clamp01(cx - r),
+            v: clamp01(cy),
+        });
+    }
+    out.push(PinchEvent { action: control::ACTION_UP, pointer: control::POINTER_ID_PINCH_A, u: clamp01(cx + r2), v: clamp01(cy) });
+    out.push(PinchEvent { action: control::ACTION_UP, pointer: control::POINTER_ID_PINCH_B, u: clamp01(cx - r2), v: cy });
+    out
 }
 
 fn apply_input(
@@ -442,6 +488,35 @@ fn apply_input(
             std::thread::sleep(Duration::from_millis(dur));
             write_control(ctl, &[touch(control::ACTION_UP, at(x, y), 0.0)])
         }
+        ControlMsg::Pinch { cx, cy, r1, r2, duration_ms } => {
+            if w16 == 0 || h16 == 0 {
+                return Ok(());
+            }
+            let steps = 12u64;
+            let dur = duration_ms.clamp(100, 2000);
+            let events = pinch_trajectory(cx, cy, r1, r2, steps);
+            let mut controls: Vec<Control> = events
+                .iter()
+                .map(|e| Control::Touch {
+                    action: e.action,
+                    pointer: e.pointer,
+                    pos: control::position(e.u, e.v, w16, h16),
+                    pressure: if e.action == control::ACTION_UP { 0.0 } else { 1.0 },
+                    action_button: 0,
+                    buttons: 0,
+                })
+                .collect();
+            // DOWN pair, then one MOVE pair per step, then UP pair.
+            let down: Vec<Control> = controls.drain(..2).collect();
+            write_control(ctl, &down)?;
+            for _ in 0..steps {
+                std::thread::sleep(Duration::from_millis((dur / steps).max(1)));
+                let batch: Vec<Control> = controls.drain(..2).collect();
+                write_control(ctl, &batch)?;
+            }
+            let up: Vec<Control> = controls.drain(..2).collect();
+            write_control(ctl, &up)
+        }
         ControlMsg::Keyframe => write_control(ctl, &[Control::ResetVideo]),
         ControlMsg::Ping => Ok(()),
     }
@@ -458,4 +533,91 @@ fn write_control(ctl: &Arc<Mutex<TcpStream>>, msgs: &[Control]) -> Result<(), St
     let mut s = ctl.lock().map_err(|_| "control lock poisoned".to_string())?;
     s.write_all(&buf)
         .map_err(|e| format!("control socket write: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pointers(events: &[PinchEvent], action: u8) -> Vec<i64> {
+        events
+            .iter()
+            .filter(|e| e.action == action)
+            .map(|e| e.pointer)
+            .collect()
+    }
+
+    #[test]
+    fn pinch_trajectory_has_two_pointers_down_move_up() {
+        let events = pinch_trajectory(0.5, 0.5, 0.3, 0.15, 12);
+        // Exactly two DOWN, two UP, and two MOVE events per step.
+        assert_eq!(pointers(&events, control::ACTION_DOWN), vec![0, 1]);
+        assert_eq!(pointers(&events, control::ACTION_UP), vec![0, 1]);
+        let moves = pointers(&events, control::ACTION_MOVE);
+        assert_eq!(moves.len(), 24);
+        assert!(moves.chunks(2).all(|pair| pair == [0, 1]));
+
+        // Both fingers stay on the horizontal line through the centre, symmetric about it.
+        for e in &events {
+            assert!((e.v - 0.5).abs() < 1e-6);
+            assert!(e.u >= 0.0 && e.u <= 1.0);
+        }
+    }
+
+    #[test]
+    fn pinch_trajectory_contracts_or_expands() {
+        // r1 > r2: fingers move inward (contract).
+        let contract = pinch_trajectory(0.5, 0.5, 0.3, 0.1, 12);
+        let first_a = contract[0].u;
+        let last_a = contract[contract.len() - 2].u;
+        assert!(last_a < first_a, "inner finger should move toward centre");
+
+        // r1 < r2: fingers move outward (expand).
+        let expand = pinch_trajectory(0.5, 0.5, 0.1, 0.3, 12);
+        let first_a = expand[0].u;
+        let last_a = expand[expand.len() - 2].u;
+        assert!(last_a > first_a, "outer finger should move away from centre");
+    }
+
+    #[test]
+    fn pinch_events_encode_two_pointer_ids() {
+        let events = pinch_trajectory(0.5, 0.5, 0.3, 0.15, 2);
+        let controls: Vec<Control> = events
+            .iter()
+            .map(|e| Control::Touch {
+                action: e.action,
+                pointer: e.pointer,
+                pos: control::position(e.u, e.v, 1080, 1920),
+                pressure: 1.0,
+                action_button: 0,
+                buttons: 0,
+            })
+            .collect();
+        let buf: Vec<u8> = controls.iter().flat_map(|c| c.encode()).collect();
+        // Pointer id is the 8-byte BE field at offset 2 of each touch message.
+        let mut saw_a = false;
+        let mut saw_b = false;
+        for chunk in buf.chunks(32) {
+            if chunk[0] != control::TYPE_INJECT_TOUCH_EVENT {
+                continue;
+            }
+            let id = i64::from_be_bytes(chunk[2..10].try_into().unwrap());
+            if id == control::POINTER_ID_PINCH_A {
+                saw_a = true;
+            }
+            if id == control::POINTER_ID_PINCH_B {
+                saw_b = true;
+            }
+        }
+        assert!(saw_a && saw_b, "encoded touch stream must carry both pinch pointer ids");
+    }
+
+    #[test]
+    fn pinch_coordinates_clamp_to_picture() {
+        let events = pinch_trajectory(1.5, -0.2, 0.9, 0.9, 4);
+        for e in &events {
+            assert!(e.u >= 0.0 && e.u <= 1.0);
+            assert!(e.v >= 0.0 && e.v <= 1.0);
+        }
+    }
 }
