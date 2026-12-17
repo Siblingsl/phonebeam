@@ -1,0 +1,1 @@
+import{PhoneBeamAI as o,createPhoneBeamAI as e,DEFAULT_LIMITS as n,DEFAULT_CONFIG as r,normalizeConfig as t}from"./engine.js";const m="1.0.0";import{mountStandalonePanel as p}from"./ui.js";export{m as AI_VERSION,r as DEFAULT_CONFIG,n as DEFAULT_LIMITS,o as PhoneBeamAI,e as createPhoneBeamAI,p as mountStandalonePanel,t as normalizeConfig};
