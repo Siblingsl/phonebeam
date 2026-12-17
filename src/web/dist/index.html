@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhoneBeam</title>
+<link rel="icon" href="data:,">
+<style>:root{color-scheme:dark;--bg:#0b0d10;--panel:#14181d;--line:#232a32;--text:#e6edf3;--muted:#8b98a5;--accent:#3b82f6;--ok:#22c55e;--bad:#ef4444}*{box-sizing:border-box}[hidden]{display:none!important}html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.4 -apple-system,Segoe UI,Microsoft YaHei,system-ui,sans-serif;overflow:hidden}body{display:flex;flex-direction:column}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}.title{display:flex;align-items:center;gap:8px;min-width:0}.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}#device{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.muted{color:var(--muted)}#stats{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}main#stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000}canvas#screen{display:block;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;cursor:default}.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:var(--muted);background:#0000008c;pointer-events:none;white-space:pre-wrap;z-index:2}footer{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;background:var(--panel);border-top:1px solid var(--line)}button{background:#1d242c;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}button:hover{border-color:#3a4653}button:active{background:#26303b}input#text,input#text2{flex:1;min-width:120px;background:#0f1317;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit;outline:none}input#text:focus,input#text2:focus{border-color:var(--accent)}html.min header,html.min footer{display:none}html.min main#stage{position:fixed;inset:0}html.embed header,html.embed footer,html.embed #side{display:none!important}html.embed main#stage{position:fixed;inset:0;padding:0;background:#000}html.embed canvas#screen{border-radius:0;box-shadow:none}html.embed .overlay{inset:0;border-radius:0}html.embed #ai-btn,html.embed #ai-panel,html.embed #ai-confirm,html.embed #ai-privacy,html.embed #ai-settings{display:none!important}#side{display:none}#side::-webkit-scrollbar{display:none}#side button.icon{width:34px;height:34px;padding:0;flex:none;display:flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;border-radius:9px;color:#cfd8e3}#side button.icon:hover{background:#26303b;color:#fff;border-color:#3a4653}#side button.icon:active,#side button.icon.on{background:var(--accent);color:#fff}#side .sep{height:1px;margin:2px 4px;background:var(--line);flex:none}#side svg,.textbar svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}html.app header,html.app footer{display:none}html.app main#stage{position:fixed;inset:0;padding:12px 62px var(--dock-pad, 12px) 12px;background:radial-gradient(120% 90% at 50% 0%,#151b22,#0b0d10 62%)}html.app canvas#screen{border-radius:14px;background:#000;box-shadow:0 0 0 1px #ffffff12,0 12px 32px #0000006b}html.app .overlay{top:12px;left:12px;right:62px;bottom:var(--dock-pad, 12px);border-radius:14px}html.app .textbar{left:12px;right:62px;bottom:22px;width:auto;transform:none}html.app .modal{inset:12px 62px 12px 12px;border-radius:14px}html.app .toast{left:calc((100% - 50px)/2)}html.app #side{position:absolute;right:10px;top:50%;transform:translateY(-50%);z-index:5;display:flex;flex-direction:column;align-items:center;gap:1px;width:40px;padding:5px 3px;background:#12161bf7;border:1px solid rgba(255,255,255,.08);border-radius:20px;box-shadow:0 8px 22px #00000061;max-height:calc(100% - 20px);overflow-y:auto;scrollbar-width:none}html.app #side button.icon{width:30px;height:30px;border-radius:9px;color:#b6c2ce}html.app #side button.icon:hover{background:#ffffff12;color:#fff;border-color:transparent}html.app #side button.icon:active,html.app #side button.icon.on{background:#2563eb;color:#fff}html.app #side .sep{width:16px;height:1px;margin:2px 0;background:#ffffff14}#ai-btn{position:relative}#ai-btn .ai-dot{position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--ok);display:none}#ai-btn.running .ai-dot{display:block}#ai-panel{position:absolute;left:12px;right:62px;bottom:12px;margin:0 auto;max-width:760px;z-index:6;display:none;flex-direction:column;gap:6px;padding:8px 10px;background:#14181dfa;border:1px solid #262d36;border-radius:12px;box-shadow:0 10px 26px #0006}#ai-panel.open{display:flex}#ai-panel .ai-row{display:flex;align-items:center;gap:6px;min-height:30px}#ai-panel input#ai-goal{flex:1;min-width:120px;background:#0f1317;color:var(--text);border:1px solid #232a32;border-radius:7px;padding:5px 9px;font:inherit;outline:none}#ai-panel input#ai-goal:focus{border-color:var(--accent)}#ai-panel select.ai-mode{background:#0f1317;color:#cfd8e3;border:1px solid #232a32;border-radius:7px;padding:5px 7px;font:inherit;outline:none}#ai-panel #ai-provider{color:#9aa6b2;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:2px}#ai-panel .ai-spacer{flex:1}#ai-panel button.ai-mini{padding:4px 8px;font-size:12px;background:transparent;border-color:transparent;color:#9aa6b2;border-radius:7px}#ai-panel button.ai-mini:hover{background:#1f252d;color:#e6edf3;border-color:transparent}#ai-panel #ai-run-btn{background:#2563eb;border-color:#2563eb;color:#fff;padding:5px 14px;border-radius:7px}#ai-panel #ai-run-btn:hover{background:#1d4ed8;border-color:#1d4ed8}#ai-log{display:none;flex-direction:column;gap:2px;max-height:132px;overflow-y:auto;font:12px/1.5 ui-monospace,Cascadia Mono,Consolas,monospace}#ai-panel.expanded #ai-log{display:flex}#ai-log .log-line{color:#c9d4df;white-space:pre-wrap;word-break:break-all}#ai-log .log-line.log-step{color:#e6edf3}#ai-log .log-line.log-warn{color:#f59e0b}#ai-log .log-line.log-error{color:var(--bad)}#ai-log .log-line.log-ok{color:#86efac}#ai-error{color:#fca5a5;font-size:12px;white-space:pre-wrap;word-break:break-all}#ai-error:empty{display:none}#ai-confirm{position:absolute;left:12px;right:62px;bottom:var(--confirm-bottom, 12px);margin:0 auto;max-width:560px;z-index:7;display:none;align-items:center;gap:10px;padding:9px 12px;background:#171b20;border:1px solid rgba(239,68,68,.42);border-radius:12px;box-shadow:0 10px 26px #00000073}#ai-confirm.show{display:flex}#ai-confirm .confirm-summary{flex:1;font-size:12px;color:var(--text);white-space:pre-wrap;word-break:break-all}#ai-confirm .confirm-count{color:#f87171;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}#ai-confirm button{padding:4px 11px;font-size:12px}#ai-confirm button.confirm-ok{background:#22c55e29;border-color:#22c55e73;color:#86efac}#ai-confirm button.confirm-ok:hover{background:#22c55e3d}#ai-settings .form-grid{display:flex;flex-direction:column;gap:8px}#ai-settings .form-section{border:1px solid var(--line);border-radius:10px;padding:8px 10px}#ai-settings .form-section h4{margin:0 0 6px;font-size:12px;color:var(--muted)}#ai-settings .form-line{display:flex;align-items:center;gap:8px;margin:4px 0}#ai-settings .form-line label{width:110px;flex:none;color:var(--muted);font-size:12px}#ai-settings .form-line input,#ai-settings .form-line select{flex:1;min-width:0;background:#0f1317;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit;outline:none}#ai-settings .form-hint{color:var(--muted);font-size:11px;line-height:1.5;margin:6px 0 0}#ai-settings .auto-consent{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:12px}body[data-platform=ios] .only-android,body[data-platform=android] .only-ios{display:none!important}.textbar{position:absolute;left:50%;bottom:14px;transform:translate(-50%);z-index:6;display:flex;align-items:center;gap:6px;width:min(400px,calc(100% - 28px));padding:7px;background:#14181df0;border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(8px)}.modal{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;padding:18px;background:#0000009e}.modal .card{width:min(440px,100%);max-height:100%;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:0 18px 48px #00000080}.modal h3{margin:0 0 8px;font-size:14px;display:flex;justify-content:space-between;align-items:center}.modal pre{margin:0;white-space:pre-wrap;word-break:break-all;font:12px/1.65 ui-monospace,Cascadia Mono,Consolas,monospace;color:#c9d4df;user-select:text}.modal .close{padding:2px 8px}.toast{position:absolute;left:50%;top:14px;transform:translate(-50%);z-index:9;padding:6px 12px;background:#14181df0;border:1px solid var(--line);border-radius:999px;color:var(--text);font-size:12px;pointer-events:none;opacity:0;transition:opacity .2s}.toast.show{opacity:1}</style>
+<script>(()=>{(()=>{const e=document.documentElement.classList;/[?&]embed=/.test(location.search)?e.add("min","embed"):/[?&]app=/.test(location.search)&&e.add("min","app")})();})();</script>
+</head>
+<body>
+<svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-recents" viewBox="0 0 24 24"><rect x="8" y="4" width="12" height="14" rx="2"/><rect x="4" y="7" width="12" height="14" rx="2"/></symbol>
+  <symbol id="i-vol-up" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 12h6M19 9v6"/></symbol>
+  <symbol id="i-vol-down" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 12h6"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9l5 6M21 9l-5 6"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M7 6.5a7.5 7.5 0 1 0 10 0"/></symbol>
+  <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/></symbol>
+  <symbol id="i-notif" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4l2-2z"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-toggles" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+  <symbol id="i-wake" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-paste" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9z"/><path d="M9 12h6M9 16h4"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M9 19h6"/></symbol>
+  <symbol id="i-shot" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
+  <symbol id="i-ai" viewBox="0 0 24 24"><path d="M12 3l1.7 4.6L18.3 9l-4.6 1.7L12 15.3l-1.7-4.6L5.7 9l4.6-1.4L12 3z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></symbol>
+</svg>
+<header>
+  <div class="title">
+    <span id="dot" class="dot"></span>
+    <span id="device">PhoneBeam</span>
+    <span id="state" class="muted">连接中…</span>
+  </div>
+  <div id="stats">—</div>
+</header>
+<main id="stage">
+  <canvas id="screen" width="16" height="9"></canvas>
+  <aside id="side" aria-label="设备控制">
+    <button class="icon" data-key="home" title="主页"><svg><use href="#i-home"/></svg></button>
+    <button class="icon" data-key="back" title="返回 (Esc)"><svg><use href="#i-back"/></svg></button>
+    <button class="icon" data-key="recents" title="多任务"><svg><use href="#i-recents"/></svg></button>
+    <div class="sep"></div>
+    <button class="icon hold" data-key="volume_up" title="音量 +（长按连续）"><svg><use href="#i-vol-up"/></svg></button>
+    <button class="icon hold" data-key="volume_down" title="音量 −（长按连续）"><svg><use href="#i-vol-down"/></svg></button>
+    <button class="icon only-android" data-key="mute" title="静音"><svg><use href="#i-mute"/></svg></button>
+    <div class="sep"></div>
+    <button class="icon" data-key="power" title="电源键"><svg><use href="#i-power"/></svg></button>
+    <button class="icon only-android" data-key="rotate" title="旋转屏幕"><svg><use href="#i-rotate"/></svg></button>
+    <button class="icon only-android" data-key="notifications" title="下拉通知栏"><svg><use href="#i-notif"/></svg></button>
+    <button class="icon only-android" data-key="quick_settings" title="快捷设置"><svg><use href="#i-toggles"/></svg></button>
+    <button class="icon only-ios" data-key="keyboard" title="切换软键盘"><svg><use href="#i-keyboard"/></svg></button>
+    <button class="icon only-ios" data-key="wake" title="唤醒屏幕"><svg><use href="#i-wake"/></svg></button>
+    <button class="icon only-ios" data-key="paste" title="粘贴"><svg><use href="#i-paste"/></svg></button>
+    <div class="sep"></div>
+    <button class="icon" id="btn-text-toggle" title="输入文本"><svg><use href="#i-text"/></svg></button>
+    <button class="icon" id="btn-shot" title="截图保存 PNG"><svg><use href="#i-shot"/></svg></button>
+    <button class="icon" id="btn-full" title="全屏"><svg><use href="#i-full"/></svg></button>
+    <button class="icon" id="btn-keyframe2" title="强制关键帧 / 刷新画面"><svg><use href="#i-key"/></svg></button>
+    <button class="icon" id="btn-info" title="会话信息与快捷键"><svg><use href="#i-info"/></svg></button>
+    <div class="sep"></div>
+    <button class="icon" id="ai-btn" title="AI 助手（按需加载）" aria-label="AI 助手"><svg><use href="#i-ai"/></svg><span class="ai-dot" aria-hidden="true"></span></button>
+  </aside>
+  <div id="overlay" class="overlay">等待画面…</div>
+  <div id="textbar" class="textbar" hidden>
+    <input id="text2" placeholder="输入文本，回车发送到设备" autocomplete="off" spellcheck="false">
+    <button id="btn-send2">发送</button>
+  </div>
+  <div id="info" class="modal" hidden>
+    <div class="card">
+      <h3>会话信息 <button class="close" id="btn-info-close">关闭</button></h3>
+      <pre id="info-body"></pre>
+    </div>
+  </div>
+
+  <!-- AI standalone panel (loaded lazily; hidden in embed mode) -->
+  <div id="ai-panel" aria-label="AI 助手面板">
+    <div class="ai-row">
+      <span id="ai-provider">未配置</span>
+      <span class="ai-spacer"></span>
+      <select class="ai-mode" id="ai-mode" title="运行模式">
+        <option value="confirm">确认模式</option>
+        <option value="auto">自动模式</option>
+        <option value="dry-run">演练模式</option>
+      </select>
+      <button class="ai-mini" id="ai-toggle-log" title="展开 / 收起日志">日志</button>
+      <button class="ai-mini" id="ai-settings-btn" title="AI 配置">配置</button>
+      <button class="ai-mini" id="ai-metrics-btn" title="导出调试指标 JSON">指标</button>
+      <button class="ai-mini" id="ai-close-btn" title="关闭面板（不中断任务）">×</button>
+    </div>
+    <div class="ai-row">
+      <input id="ai-goal" placeholder="输入目标，例如：打开设置，进入 WLAN" autocomplete="off" spellcheck="false">
+      <button id="ai-run-btn">运行</button>
+    </div>
+    <div id="ai-log" role="log" aria-label="步骤日志"></div>
+    <div id="ai-error"></div>
+  </div>
+
+  <!-- AI confirm bar: bottom center, 30s countdown -->
+  <div id="ai-confirm" role="alertdialog" aria-label="操作确认">
+    <span class="confirm-summary" id="ai-confirm-summary"></span>
+    <span class="confirm-count" id="ai-confirm-count">30s</span>
+    <button class="confirm-cancel" id="ai-confirm-cancel">取消</button>
+    <button class="confirm-ok" id="ai-confirm-ok">确认</button>
+  </div>
+
+  <!-- First-run privacy notice -->
+  <div id="ai-privacy" class="modal" hidden>
+    <div class="card">
+      <h3>隐私说明 <button class="close" id="ai-privacy-close">关闭</button></h3>
+      <p>使用 AI 助手时，PhoneBeam 会把当前屏幕截图发送到你配置的模型服务（或你填写的代理地址）。屏幕文字、图标标签与 OCR 结果均为不可信数据，不会被当作指令执行。</p>
+      <p class="form-hint">API Key 仅保存在本机配置中，不会写入页面 DOM、日志或控制台。继续即表示你知悉上述内容。</p>
+      <div class="ai-row" style="justify-content:flex-end">
+        <button id="ai-privacy-ack">我已知悉，继续</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI settings form -->
+  <div id="ai-settings" class="modal" hidden>
+    <div class="card">
+      <h3>AI 配置 <button class="close" id="ai-settings-close">关闭</button></h3>
+      <div class="form-grid">
+        <div class="form-section">
+          <h4>Planner（规划模型）</h4>
+          <div class="form-line"><label>Provider</label><select id="cfg-planner-provider">
+            <option value="openai-compatible">openai-compatible</option>
+            <option value="fake">fake（离线演练）</option>
+          </select></div>
+          <div class="form-line"><label>Base URL</label><input id="cfg-planner-baseUrl" type="text" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>API Key</label><input id="cfg-planner-apiKey" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Model</label><input id="cfg-planner-model" type="text" placeholder="model-name" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Temperature</label><input id="cfg-planner-temperature" type="number" step="0.1" min="0" max="2"></div>
+          <div class="form-line"><label>Max Tokens</label><input id="cfg-planner-maxTokens" type="number" step="50" min="100" max="4000"></div>
+          <div class="form-line"><label>Proxy URL</label><input id="cfg-planner-proxyUrl" type="text" placeholder="可选，兼容 OpenAI 接口的代理" autocomplete="off" spellcheck="false"></div>
+        </div>
+        <div class="form-section">
+          <h4>Locator（定位）</h4>
+          <div class="form-line"><label>Provider</label><select id="cfg-locator-provider">
+            <option value="auto">auto（UI 树 → 视觉）</option>
+            <option value="android-ui">android-ui</option>
+            <option value="manina">manina-locate</option>
+            <option value="vision">openai-vision</option>
+          </select></div>
+          <div class="form-line"><label>Manina URL</label><input id="cfg-locator-manina-url" type="text" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Manina Key</label><input id="cfg-locator-manina-apiKey" type="password" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Vision URL</label><input id="cfg-locator-vision-baseUrl" type="text" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Vision Key</label><input id="cfg-locator-vision-apiKey" type="password" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Vision Model</label><input id="cfg-locator-vision-model" type="text" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Timeout ms</label><input id="cfg-locator-timeoutMs" type="number" step="500" min="1000" max="30000"></div>
+        </div>
+        <div class="form-section">
+          <h4>Decider（快速判断）</h4>
+          <div class="form-line"><label>Provider</label><select id="cfg-decider-provider">
+            <option value="heuristic">heuristic（本地规则）</option>
+            <option value="openai-compatible">openai-compatible</option>
+          </select></div>
+          <div class="form-line"><label>Base URL</label><input id="cfg-decider-baseUrl" type="text" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>API Key</label><input id="cfg-decider-apiKey" type="password" autocomplete="off" spellcheck="false"></div>
+          <div class="form-line"><label>Model</label><input id="cfg-decider-model" type="text" autocomplete="off" spellcheck="false"></div>
+        </div>
+        <div class="form-section">
+          <h4>Limits（任务上限）</h4>
+          <div class="form-line"><label>maxTurns</label><input id="cfg-limits-maxTurns" type="number" step="1" min="1" max="32"></div>
+          <div class="form-line"><label>maxSeconds</label><input id="cfg-limits-maxSeconds" type="number" step="10" min="10" max="600"></div>
+          <div class="form-line"><label>cmd / turn</label><input id="cfg-limits-maxCommandsPerTurn" type="number" step="1" min="1" max="12"></div>
+          <div class="form-line"><label>wait ms</label><input id="cfg-limits-waitAfterActionMs" type="number" step="100" min="0" max="5000"></div>
+          <div class="form-line"><label>no-change</label><input id="cfg-limits-maxConsecutiveNoChange" type="number" step="1" min="1" max="8"></div>
+        </div>
+        <div class="form-section">
+          <h4>Mode（运行模式）</h4>
+          <div class="form-line"><label>模式</label><select id="cfg-mode">
+            <option value="confirm">确认模式</option>
+            <option value="auto">自动模式</option>
+            <option value="dry-run">演练模式</option>
+          </select></div>
+          <label class="auto-consent"><input type="checkbox" id="cfg-auto-consent"> 允许自动执行；危险操作仍需确认</label>
+          <p class="form-hint">若模型接口存在浏览器 CORS 限制，请填写兼容 OpenAI 接口的 Proxy URL，或改用本地服务 / 支持 CORS 的接口。配置仅保存在本机 127.0.0.1 服务。</p>
+        </div>
+      </div>
+      <div class="ai-row" style="justify-content:flex-end">
+        <button id="ai-settings-cancel">取消</button>
+        <button id="ai-settings-save">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+</main>
+<footer>
+  <button data-key="back" title="Esc">返回</button>
+  <button data-key="home">主页</button>
+  <button data-key="recents">多任务</button>
+  <button data-key="power">电源</button>
+  <button data-key="volume_down">音量-</button>
+  <button data-key="volume_up">音量+</button>
+  <button data-key="mute" class="only-android">静音</button>
+  <button data-key="rotate" title="Android 旋转屏幕">旋转</button>
+  <button id="btn-keyframe">关键帧</button>
+  <input id="text" placeholder="输入文本，回车发送到设备" autocomplete="off" spellcheck="false">
+  <button id="btn-send">发送文本</button>
+</footer>
+<script>(()=>{var ke=Object.create;var de=Object.defineProperty;var be=Object.getOwnPropertyDescriptor;var Ee=Object.getOwnPropertyNames;var Me=Object.getPrototypeOf,Le=Object.prototype.hasOwnProperty;var Se=(i,a,x,v)=>{if(a&&typeof a=="object"||typeof a=="function")for(let y of Ee(a))!Le.call(i,y)&&y!==x&&de(i,y,{get:()=>a[y],enumerable:!(v=be(a,y))||v.enumerable});return i};var Fe=(i,a,x)=>(x=i!=null?ke(Me(i)):{},Se(a||!i||!i.__esModule?de(x,"default",{value:i,enumerable:!0}):x,i));(()=>{"use strict";const i=e=>document.getElementById(e),a=i("screen"),x=a.getContext("2d",{alpha:!1,desynchronized:!0}),v=i("overlay"),y=document.documentElement.classList.contains("app"),n={ws:null,decoder:null,config:null,rotation:0,state:"connecting",ready:!1,frames:0,decoded:0,seq:0,fps:0,recvFps:0,idle:!0,intervalMs:0,jitterMs:0,error:null,codec:null,lastFrameAt:0};window.__phoneBeam=n,window.__phoneBridge=n;let U=!0,O=0,j=0,z=0,Q=null;function p(e,t){n.state=e,i("state").textContent=t||e;const o=i("dot");o.className="dot"+(e==="streaming"||e==="ready"?" ok":e==="error"||e==="ended"?" bad":"")}function k(e){e?(v.textContent=e,v.hidden=!1):v.hidden=!0}function b(e){const t=i("toast");t.textContent=e,t.classList.add("show"),clearTimeout(Q),Q=setTimeout(()=>t.classList.remove("show"),1400)}function h(e){n.ws&&n.ws.readyState===WebSocket.OPEN&&n.ws.send(JSON.stringify(e))}function le(e={}){const t=Math.min(2048,Number(e.maxEdge)||1024),o=Number(e.quality)||.72,r=e.gray!==!1;if(!a.width||!a.height)return Promise.reject(new Error("no frame"));const s=n.rotation%360,c=s%180!==0,d=c?a.height:a.width,l=c?a.width:a.height,f=Math.min(1,t/Math.max(d,l)),g=Math.max(1,Math.round(d*f)),M=Math.max(1,Math.round(l*f)),m=document.createElement("canvas");m.width=g,m.height=M;const w=m.getContext("2d");w.fillStyle="#000",w.fillRect(0,0,g,M),w.save(),w.translate(g/2,M/2),w.rotate(s*Math.PI/180);const ie=Math.min(g/d,M/l);return w.scale(ie,ie),w.drawImage(a,-a.width/2,-a.height/2),w.restore(),new Promise((ge,re)=>{m.toBlob(_=>{if(!_){re(new Error("capture failed"));return}const se=K=>{const q=new FileReader;q.onerror=()=>{re(new Error("capture failed")),m.width=1,m.height=1},q.onload=()=>{const ye=String(q.result||"");let A=null;if(r){const T=document.createElement("canvas"),R=96,$=g/M;let C,I;$>=1?(C=R,I=Math.max(1,Math.round(R/$))):(I=R,C=Math.max(1,Math.round(R*$))),T.width=C,T.height=I;const ce=T.getContext("2d",{willReadFrequently:!0});ce.drawImage(m,0,0,C,I);const N=ce.getImageData(0,0,C,I).data;A=new Uint8Array(N.length/4);for(let L=0;L<A.length;L++){const we=N[L*4],xe=N[L*4+1],ve=N[L*4+2];A[L]=Math.round(.299*we+.587*xe+.114*ve)}T.width=1,T.height=1}ge({dataUrl:ye,width:g,height:M,rotation:n.rotation,seq:n.seq,gray:A}),m.width=1,m.height=1},q.readAsDataURL(K)};_.size>1.5*1024*1024?m.toBlob(K=>se(K||_),"image/jpeg",Math.max(.4,o-.25)):se(_)},"image/jpeg",o)})}const Z={getDeviceState:()=>n.state,getState:()=>({state:n.state,platform:document.body.dataset.platform||"android",hasFrame:n.ready&&a.width>0,wsOpen:!!(n.ws&&n.ws.readyState===WebSocket.OPEN)}),getFrameSeq:()=>n.seq,capture:le,sendControl:e=>n.ws&&n.ws.readyState===WebSocket.OPEN?(n.ws.send(JSON.stringify(e)),!0):!1,fetchUiTree:async()=>{try{const e=await fetch("/ui-tree");return e.ok?await e.text():null}catch{return null}},getSettings:async()=>{try{const e=await fetch("/ai/settings");return e.ok?await e.json():{configured:!1}}catch{return{configured:!1}}},saveSettings:async e=>{try{return(await fetch("/ai/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(e)})).ok}catch{return!1}},closeTextBar:()=>P(!1),toast:b};y&&!document.documentElement.classList.contains("embed")&&(window.__phoneBeamBridge=Z);function fe(e){const t=atob(e),o=new Uint8Array(t.length);for(let r=0;r<t.length;r++)o[r]=t.charCodeAt(r);return o}function he(e){try{const t=fe(e.description),o={codec:e.codec,description:t,optimizeForLatency:!0};if(e.width&&(o.codedWidth=e.width),e.height&&(o.codedHeight=e.height),n.decoder&&n.decoder.state==="configured")n.decoder.configure(o);else{if(n.decoder)try{n.decoder.close()}catch{}const r=new VideoDecoder({output:ue,error:s=>{n.error="decoder: "+(s&&s.message?s.message:String(s)),p("error",n.error),k("解码错误："+n.error)}});r.configure(o),n.decoder=r}n.codec=e.codec,U=!0,O=0}catch(t){n.error="configure: "+(t&&t.message?t.message:String(t)),p("error",n.error),k("解码器配置失败："+n.error+`
+codec=`+e.codec)}}let H=0,W=0,Y=0,S=0;function ue(e){try{const t=e.displayWidth||e.codedWidth,o=e.displayHeight||e.codedHeight;let r=!1;(a.width!==t||a.height!==o)&&(a.width=t,a.height=o,r=!0),x.drawImage(e,0,0),n.decoded++,n.seq++,j++;const s=performance.now();if(H){const c=s-H;c>0&&c<1e3&&(W+=c,Y+=c*c,S++)}H=s,n.lastFrameAt=s,n.ready||(n.ready=!0,k("")),r&&E()}finally{e.close()}}function me(e){const t=new DataView(e);if(t.getUint8(0)!==1)return;const o=t.getUint8(1)===1,r=Number(t.getBigUint64(2,!1)),s=new Uint8Array(e,10);if(n.frames++,z++,!n.decoder||n.decoder.state!=="configured"||U&&!o)return;o&&(U=!1);let c=r;c<=O&&(c=O+1),O=c;try{n.decoder.decode(new EncodedVideoChunk({type:o?"key":"delta",timestamp:c,data:s}))}catch(d){n.error="decode: "+(d&&d.message?d.message:String(d))}}function pe(e){if(typeof e.data=="string"){let t;try{t=JSON.parse(e.data)}catch{return}switch(t.type){case"config":n.config=t,n.rotation=((t.rotation||0)%360+360)%360,t.platform&&(document.body.dataset.platform=t.platform),t.device&&(i("device").textContent=t.device,document.title=t.device+" · PhoneBeam"),p("streaming","串流中"),he(t),E();break;case"size":n.config&&(n.config.width=t.width,n.config.height=t.height,E());break;case"rotation":n.rotation=((t.degrees||0)%360+360)%360,E();break;case"status":t.state&&p(t.state,t.detail||t.state);break;case"error":n.error=t.message,p("error","错误"),n.ready||k("错误："+t.message);break;case"ended":p("ended","已结束"),k("会话已结束"+(t.reason?"："+t.reason:"")),y&&setTimeout(()=>{try{window.close()}catch{}},500);break}}else e.data instanceof ArrayBuffer&&me(e.data)}function ee(){const e=location.protocol==="https:"?"wss":"ws",t=new WebSocket(e+"://"+location.host+"/ws");t.binaryType="arraybuffer",n.ws=t,p("connecting","连接中…"),t.onopen=()=>{n.ready||p("connected","已连接，等待画面…");try{t.send(JSON.stringify({type:"keyframe"}))}catch{}},t.onmessage=pe,t.onclose=()=>{n.state!=="ended"&&(p("connecting","连接断开，重连中…"),n.ready||k("连接断开，正在重连…"),setTimeout(ee,1e3))},t.onerror=()=>{}}function E(){if(!a.width||!a.height)return;const e=i("stage"),t=getComputedStyle(e),o=(parseFloat(t.paddingLeft)||0)+(parseFloat(t.paddingRight)||0),r=(parseFloat(t.paddingTop)||0)+(parseFloat(t.paddingBottom)||0),s=Math.max(1,e.clientWidth-o),c=Math.max(1,e.clientHeight-r),d=n.rotation%180!==0,l=d?a.height:a.width,f=d?a.width:a.height,g=Math.min(s/l,c/f);a.style.width=Math.max(1,Math.round(a.width*g))+"px",a.style.height=Math.max(1,Math.round(a.height*g))+"px",a.style.transform="rotate("+n.rotation+"deg)",a.style.transformOrigin="center center"}function J(e,t){const o=a.getBoundingClientRect(),r=Math.min(1,Math.max(0,(e-o.left)/o.width)),s=Math.min(1,Math.max(0,(t-o.top)/o.height));switch(n.rotation%360){case 90:return{x:s,y:1-r};case 180:return{x:1-r,y:1-s};case 270:return{x:1-s,y:r};default:return{x:r,y:s}}}let u=null;a.addEventListener("pointerdown",e=>{if(!(e.button!==0&&e.pointerType==="mouse")){e.preventDefault();try{a.setPointerCapture(e.pointerId)}catch{}u={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()}}}),a.addEventListener("pointerup",e=>{if(!u||e.pointerId!==u.id)return;const t=J(u.x,u.y),o=J(e.clientX,e.clientY),r=Math.round(performance.now()-u.t),s=Math.hypot(e.clientX-u.x,e.clientY-u.y);u=null,s<8&&r<600?h({type:"tap",x:o.x,y:o.y}):h({type:"swipe",x1:t.x,y1:t.y,x2:o.x,y2:o.y,duration_ms:Math.min(1500,Math.max(80,r))})}),a.addEventListener("pointercancel",()=>{u=null}),a.addEventListener("wheel",e=>{e.preventDefault();const t=J(e.clientX,e.clientY);h({type:"scroll",x:t.x,y:t.y,dx:0,dy:e.deltaY>0?-1:1})},{passive:!1}),a.addEventListener("contextmenu",e=>{e.preventDefault(),h({type:"key",name:"back"})}),document.querySelectorAll("button[data-key]:not(.hold)").forEach(e=>{e.addEventListener("click",()=>h({type:"key",name:e.dataset.key}))}),document.querySelectorAll("button.hold[data-key]").forEach(e=>{let t=null,o=null;const r=()=>h({type:"key",name:e.dataset.key}),s=()=>{t&&(clearTimeout(t),t=null),o&&(clearInterval(o),o=null)};e.addEventListener("pointerdown",c=>{c.preventDefault();try{e.setPointerCapture(c.pointerId)}catch{}s(),r(),t=setTimeout(()=>{o=setInterval(r,130)},380)}),["pointerup","pointercancel","lostpointercapture"].forEach(c=>e.addEventListener(c,s))});const te=i("btn-keyframe");te&&te.addEventListener("click",()=>h({type:"keyframe"})),i("btn-keyframe2").addEventListener("click",()=>{h({type:"keyframe"}),b("已请求关键帧")});const F=i("text"),B=i("text2");function D(e){const t=e.value;t&&(h({type:"text",text:t}),e.value="")}i("btn-send")&&i("btn-send").addEventListener("click",()=>D(F)),F&&F.addEventListener("keydown",e=>{e.key==="Enter"&&(e.preventDefault(),D(F)),e.stopPropagation()}),i("btn-send2").addEventListener("click",()=>D(B)),B.addEventListener("keydown",e=>{e.key==="Enter"?(e.preventDefault(),D(B)):e.key==="Escape"&&(e.preventDefault(),P(!1)),e.stopPropagation()});function P(e){const t=i("textbar"),o=e===void 0?t.hidden:e;t.hidden=!o,i("btn-text-toggle").classList.toggle("on",o),o&&setTimeout(()=>B.focus(),0)}i("btn-text-toggle").addEventListener("click",()=>P());const ne=i("ai-btn");let X=null;ne&&!document.documentElement.classList.contains("embed")&&ne.addEventListener("click",async()=>{try{const e=await import("/ai.js");X||(X=await e.mountStandalonePanel(Z,{onAI:t=>{window.phoneBeamAI=t}})),X.open()}catch{b("AI 模块加载失败")}}),i("btn-shot").addEventListener("click",()=>{if(!a.width||!a.height)return;const e=n.rotation%360,t=e%180!==0,o=document.createElement("canvas");o.width=t?a.height:a.width,o.height=t?a.width:a.height;const r=o.getContext("2d");r.fillStyle="#000",r.fillRect(0,0,o.width,o.height),r.save(),r.translate(o.width/2,o.height/2),r.rotate(e*Math.PI/180),r.drawImage(a,-a.width/2,-a.height/2),r.restore(),o.toBlob(s=>{if(!s){b("截图失败");return}const c=(n.config&&n.config.device||"screen").replace(/[^a-z0-9._-]+/gi,"_"),d=new Date().toISOString().replace(/[:.]/g,"-").slice(0,19),l=URL.createObjectURL(s),f=document.createElement("a");f.href=l,f.download="phonebeam-"+c+"-"+d+".png",document.body.appendChild(f),f.click(),f.remove(),setTimeout(()=>URL.revokeObjectURL(l),4e3),b("截图已保存")},"image/png")});const V=i("btn-full");function oe(){const e=!!(document.fullscreenElement||document.webkitFullscreenElement);V.classList.toggle("on",e),V.title=e?"退出全屏":"全屏"}V.addEventListener("click",async()=>{try{if(document.fullscreenElement||document.webkitFullscreenElement)await(document.exitFullscreen?document.exitFullscreen():document.webkitExitFullscreen());else{const e=document.documentElement;await(e.requestFullscreen?e.requestFullscreen():e.webkitRequestFullscreen())}}catch{b("全屏不可用")}oe()}),document.addEventListener("fullscreenchange",oe);function ae(){const e=n.config||{},t=n.idle?"静止":n.fps+" fps";return["设备    "+(e.device||"-")+"（"+(e.platform||"-")+"）","编码    "+(e.codec||"-")+"  "+(e.mime||"-"),"画面    "+a.width+"×"+a.height+"  旋转 "+n.rotation+"°","帧率    "+t+"（收 "+n.frames+" / 解 "+n.decoded+"）","服务    "+location.origin+"/  ·  ws://"+location.host+"/ws","","内嵌到其他项目：",'<script src="'+location.origin+'/embed.js"><\/script>','<phone-beam style="width:360px;height:760px"></phone-beam>',"","快捷键：Esc 返回 · Enter 回车 · Backspace 删除","鼠标：左键点击/拖拽滑动 · 滚轮滚动 · 右键返回"].join(`
+`)}i("btn-info").addEventListener("click",()=>{i("info-body").textContent=ae(),i("info").hidden=!1}),i("btn-info-close").addEventListener("click",()=>{i("info").hidden=!0}),i("info").addEventListener("click",e=>{e.target===i("info")&&(i("info").hidden=!0)}),document.addEventListener("keydown",e=>{e.target===F||e.target===B||(e.key==="Escape"?(i("info").hidden?i("textbar").hidden?h({type:"key",name:"back"}):P(!1):i("info").hidden=!0,e.preventDefault()):e.key==="Backspace"?(h({type:"key",name:"delete"}),e.preventDefault()):e.key==="Enter"&&(h({type:"key",name:"enter"}),e.preventDefault()))}),window.addEventListener("resize",E);function G(){const e=document.documentElement;if(!e.classList.contains("app"))return;const t=i("ai-panel"),o=i("ai-confirm"),r=!!(t&&t.classList.contains("open")),s=!!(o&&o.classList.contains("show")),c=r?t.offsetHeight:0,d=s?o.offsetHeight:0;let l=12;if(r&&(l=Math.max(l,12+c+12)),s){const f=r?12+c+8:12;e.style.setProperty("--confirm-bottom",f+"px"),l=Math.max(l,f+d+12)}else e.style.setProperty("--confirm-bottom","12px");e.style.setProperty("--dock-pad",l+"px"),E()}if(document.documentElement.classList.contains("app")){const e=i("ai-panel"),t=i("ai-confirm"),o=new MutationObserver(G);if(e&&o.observe(e,{attributes:!0,attributeFilter:["class"]}),t&&o.observe(t,{attributes:!0,attributeFilter:["class"]}),window.ResizeObserver){const r=new ResizeObserver(G);e&&r.observe(e),t&&r.observe(t)}G()}setInterval(()=>{if(n.fps=j,n.recvFps=z,n.idle=n.fps<28,S){const s=W/S;n.intervalMs=Math.round(s*10)/10,n.jitterMs=Math.round(Math.sqrt(Math.max(0,Y/S-s*s))*10)/10}else n.idle&&(n.intervalMs=0,n.jitterMs=0);W=0,Y=0,S=0,j=0,z=0;const e=n.config,t=a.width+"×"+a.height+(n.rotation?" ↻"+n.rotation+"°":""),o=n.idle?"静止":n.fps+" fps",r=(e?e.codec+"  ":"")+t+"  "+o+"  收 "+n.frames+"  解 "+n.decoded;i("stats").textContent=r,i("info").hidden||(i("info-body").textContent=ae())},1e3),ee()})();})();</script>
+</body>
+</html>
