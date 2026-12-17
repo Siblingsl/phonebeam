@@ -230,6 +230,80 @@ client → server text:
 Coordinates are normalized `0..1` in "display orientation". `GET /health` returns counters and current state (codec, size, frame counts, errors, etc.).
 The in-window floating pill capsule shares the same WebSocket as the picture, so there is no extra connection or decoding overhead. `src/web/embed.js` and `src/web/index.html` are two complete reference implementations.
 
+## AI Control
+
+On top of mirroring and manual control, PhoneBeam ships an **optional, model-pluggable, disabled-by-default** AI control layer: open a bottom AI panel in the standalone window to drive the real device with natural language, or use a lightweight JS API in your own embedded project. No model weights or vendor SDKs are bundled; model requests go straight from the browser to the OpenAI-compatible endpoint you configure (or to a host-provided `proxyUrl`). The Rust core does not proxy model traffic.
+
+### Standalone AI panel (`?app=1`)
+
+- The AI engine loads only in the standalone window (`phonebeam` enables `--window` by default; the page carries `?app=1`). Its entry button sits in the floating right-side pill capsule and opens an in-window bottom panel in the same dark frosted-glass style.
+- The panel supports single-step actions (e.g. "tap the login button") and multi-step tasks (e.g. "open Settings, go to WLAN"), with a goal input, run/stop, mode selection (confirm / auto / dry-run), step log, and error messages.
+- The first open shows a privacy notice: AI sends the current screenshot to the configured model service; you confirm before continuing. The current provider stays visible while a run is active.
+- Double-pressing `Esc` (twice within 800ms) stops the run immediately; a single `Esc` keeps the existing "back to phone" behavior. On stop, the pending command queue is cleared and no further device input is sent.
+- The standalone window exposes the same controller via `window.__phoneBeamBridge` for console debugging.
+
+### Embedded API (`embed.js` / `<phone-beam>`)
+
+- `?embed=1` always shows the picture only: it does not load `/ai.js`, makes no AI network requests, and renders no AI panel or confirm bar; even with `?app=1` also present, no control bar or AI UI appears.
+- The `<phone-beam>` element renders only a canvas by default and exposes lightweight methods on demand; the AI engine (`/ai.js`) is loaded lazily only when the host calls `createAI()`.
+
+```js
+const snap = await el.snapshot({ maxEdge: 1024, quality: 0.72 });
+// snap: { dataUrl, width, height, rotation, seq, gray? }
+
+el.longPress(x, y, durationMs = 650);   // long press, duration clamped to 300..3000ms
+el.scroll(x, y, dx = 0, dy = 0);
+
+const ai = await el.createAI({
+  planner:  { provider: 'openai-compatible', baseUrl, model, apiKey },
+  locator:  { provider: 'auto', manina: { url, apiKey }, vision: { baseUrl, apiKey, model }, timeoutMs: 8000 },
+  decider:  { provider: 'heuristic', baseUrl: '', apiKey: '', model: '' },
+  limits:   { maxTurns: 8, maxSeconds: 120, maxCommandsPerTurn: 6, waitAfterActionMs: 1500, maxConsecutiveNoChange: 2 },
+  mode: 'confirm',                        // 'dry-run' | 'confirm' | 'auto'
+  onConfirm: async (summary, cmd) => true, // missing callback denies high-risk actions by default
+});
+await ai.run('Open Settings, go to WLAN');
+ai.stop();
+```
+
+`PhoneBeamAI` controller methods: `run(goal, options?)`, `stop()`, `findTap(description)`, `configure(config)`, `on(event, handler)`, `exportMetrics()`; `state` is one of `idle | planning | acting | waiting | confirming | done | stopped | error`. Full type declarations are in `npm/index.d.ts`; the AI engine version is `AI_VERSION = '1.0.0'`.
+
+### REST endpoints (local `127.0.0.1`)
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/ai.js` | GET | AI engine entry ES module (`export * from './ai/entry.js'`), loaded on demand |
+| `/ai/<name>.js` | GET | Whitelisted AI ES modules (entry / commands / stream-guard / frame / providers / safety / telemetry / engine / ui); anything else returns 404 |
+| `/ai/settings` | GET | Current AI config; `{ "configured": false }` when unset; API keys are masked in the response |
+| `/ai/settings` | PUT | Save config (body ≤ 64 KiB, same-origin check, schema validation); keys are never logged, put in `/health`, or embedded in error messages |
+| `/ui-tree` | GET | Android local UI tree (`uiautomator dump` + `cat` in one round trip, 2500ms total timeout); failure/timeout/locked screen returns 204; iOS returns 501 |
+
+### Planner config and safety gate
+
+- **Planner**: defaults to an OpenAI-compatible endpoint (OpenAI / DeepSeek / OpenRouter / Ollama / LM Studio / vLLM, etc.), streaming SSE via `POST {baseUrl}/chat/completions`; a `proxyUrl` can route through a compatible proxy. The locator supports `auto` (Android UI tree → visual grounding), `manina`, and `vision`; the decider defaults to local `heuristic` and can be swapped for a model.
+- **SafetyGate**: every AI action is evaluated before it goes to `/ws`, returning `allow | confirm | deny`:
+  - **Hard deny**: out-of-range coordinates, illegal verbs / overlong text, typing into a password field, `power` / lock-screen actions, device not streaming, repeated taps at the same coordinate with no change, commands queued after stop or timeout.
+  - **Needs confirmation**: risk-word hits such as send / submit / delete / pay / transfer / buy / install / uninstall / reset / erase / log out / authorize / call, a `type` containing a newline, or a submit action followed by `key enter`; the standalone window shows a confirm bar at the bottom center (action summary, 30s countdown, cancel / confirm), and timeout counts as denial.
+  - **Modes**: `dry-run` plans and logs only, sending no device input; `confirm` (default) gates risky actions; `auto` can only be enabled explicitly in the standalone window and cannot bypass the mandatory-confirmation list. In embedded mode, without an `onConfirm` callback, `confirm` degrades to `deny`.
+- **Prompt-injection defense**: on-screen text, accessibility labels, and OCR results are untrusted data and must not rewrite the user goal; attempts to access tools, leak keys, or act outside the goal are ignored and logged.
+
+### Disabled by default and privacy
+
+- AI is off by default: with no model configured there are no timers, screenshot encoding, or network requests; `?embed=1` loads zero AI resources.
+- Only the current frame (and UI text when necessary) is sent; no history of images and no continuous screen relay. The API key goes only to the configured model endpoint or `proxyUrl`; it is never logged, put in `/health`, or passed in a URL parameter.
+- `/ai/settings` is same-origin only and, like `/ws`, binds to `127.0.0.1` only. The first version does not include cloud task storage, accounts, or remote public exposure.
+
+### Quick start
+
+```powershell
+phonebeam android --open
+# After the page opens, click the AI button in the right-side capsule; or in the console:
+#   const ai = await window.__phoneBeamBridge.createAI({ planner: { ... }, mode: 'dry-run' });
+#   await ai.run('Open Settings, go to WLAN');
+```
+
+In an embedded project you can also call `snapshot()` first, connect your own backend / model, and reuse the existing `tap / swipe / key / text` methods; call `createAI()` when you want the built-in agent loop.
+
 ## Architecture and performance
 
 ```
