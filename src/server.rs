@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use base64::Engine as _;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
@@ -21,6 +21,10 @@ use crate::session::{ControlMsg, Hub, StreamItem, VideoConfig, FRAME_TAG};
 
 #[path = "ai_config.rs"]
 mod ai_config;
+#[path = "ai_memory.rs"]
+mod ai_memory;
+#[path = "ai_debug.rs"]
+mod ai_debug;
 #[path = "uitree.rs"]
 mod uitree;
 
@@ -41,6 +45,13 @@ const AI_MODULES: &[(&str, &str)] = &[
     ("telemetry.js", include_str!("web/dist/ai/telemetry.js")),
     ("engine.js", include_str!("web/dist/ai/engine.js")),
     ("ui.js", include_str!("web/dist/ai/ui.js")),
+    ("ticket.js", include_str!("web/dist/ai/ticket.js")),
+    ("guards.js", include_str!("web/dist/ai/guards.js")),
+    ("settle.js", include_str!("web/dist/ai/settle.js")),
+    ("find.js", include_str!("web/dist/ai/find.js")),
+    ("annotate.js", include_str!("web/dist/ai/annotate.js")),
+    ("memory.js", include_str!("web/dist/ai/memory.js")),
+    ("debug-artifacts.js", include_str!("web/dist/ai/debug-artifacts.js")),
 ];
 
 /// Look up a whitelisted AI module body by file name; non-whitelisted names (including `..`
@@ -99,6 +110,7 @@ async fn handle_conn(stream: TcpStream, hub: Arc<Hub>) {
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("/");
     let path = target.split('?').next().unwrap_or("/");
+    let query = target.split('?').nth(1).unwrap_or("");
     let mut headers: HashMap<String, &str> = HashMap::new();
     let mut ws_key: Option<&str> = None;
     for line in lines {
@@ -143,6 +155,12 @@ async fn handle_conn(stream: TcpStream, hub: Arc<Hub>) {
         }
         ("GET" | "PUT", "/ai/settings") => {
             handle_settings(&mut wr, method, &headers, &rest, &mut rd).await;
+        }
+        ("GET" | "POST" | "PUT" | "DELETE", "/ai/memory") => {
+            handle_memory(&mut wr, method, &headers, query, &rest, &mut rd).await;
+        }
+        ("POST", "/ai/debug-artifacts") => {
+            handle_debug_artifacts(&mut wr, method, &headers, &rest, &mut rd).await;
         }
         ("GET", "/ui-tree") => {
             handle_ui_tree(&mut wr, &hub).await;
@@ -310,6 +328,247 @@ async fn handle_settings(
         _ => {
             let _ = respond(wr, "405 Method Not Allowed", "text/plain", b"method not allowed", "").await;
         }
+    }
+}
+
+const MAX_MEMORY_BODY: usize = 16 * 1024;
+const MAX_DEBUG_BODY: usize = 4 * 1024 * 1024;
+
+/// Same-origin check shared by the AI settings/memory/debug endpoints (mirrors `handle_settings`).
+fn origin_ok(headers: &HashMap<String, &str>) -> bool {
+    let host = headers.get("host").copied().unwrap_or("");
+    if let Some(origin) = headers.get("origin") {
+        if !same_origin(origin, host) {
+            return false;
+        }
+    }
+    headers.get("sec-fetch-site").copied() != Some("cross-site")
+}
+
+fn status_line(code: u16) -> String {
+    let reason = match code {
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        413 => "Payload Too Large",
+        500 => "Internal Server Error",
+        _ => "Request Failed",
+    };
+    format!("{code} {reason}")
+}
+
+fn percent_decode(s: &str) -> String {
+    let mut out = Vec::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        if k == key { Some(percent_decode(v)) } else {
+            None
+        }
+    })
+}
+
+fn json_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(|x| x.as_str())
+}
+
+async fn reply_json(wr: &mut OwnedWriteHalf, code: u16, body: &Value) {
+    let _ = respond(
+        wr,
+        &status_line(code),
+        "application/json",
+        body.to_string().as_bytes(),
+        "Cache-Control: no-store\r\n",
+    )
+    .await;
+}
+
+async fn read_json_body(
+    wr: &mut OwnedWriteHalf,
+    rd: &mut OwnedReadHalf,
+    rest: &[u8],
+    headers: &HashMap<String, &str>,
+    max: usize,
+) -> Result<Option<Value>, u16> {
+    let len = headers
+        .get("content-length")
+        .and_then(|v| v.parse::<usize>().ok());
+    let Some(len) = len else {
+        let _ = respond(wr, "400 Bad Request", "text/plain", b"missing content-length", "").await;
+        return Err(400);
+    };
+    if len > max {
+        let _ = respond(wr, "413 Payload Too Large", "text/plain", b"body too large", "").await;
+        return Err(413);
+    }
+    let body = match read_body(rd, rest, len).await {
+        Ok(b) => b,
+        Err(_) => {
+            let _ = respond(wr, "400 Bad Request", "text/plain", b"truncated body", "").await;
+            return Err(400);
+        }
+    };
+    match serde_json::from_slice(&body) {
+        Ok(v) => Ok(Some(v)),
+        Err(_) => {
+            let _ = respond(wr, "400 Bad Request", "text/plain", b"invalid JSON", "").await;
+            Err(400)
+        }
+    }
+}
+
+/// `GET/POST/PUT/DELETE /ai/memory`: local per-device layout notes (disabled by default).
+async fn handle_memory(
+    wr: &mut OwnedWriteHalf,
+    method: &str,
+    headers: &HashMap<String, &str>,
+    query: &str,
+    rest: &[u8],
+    rd: &mut OwnedReadHalf,
+) {
+    if !origin_ok(headers) {
+        let _ = respond(wr, "403 Forbidden", "text/plain", b"cross-site request forbidden", "").await;
+        return;
+    }
+
+    match method {
+        "GET" => {
+            let device = query_param(query, "device").unwrap_or_default();
+            if device.is_empty() {
+                let _ = respond(wr, "400 Bad Request", "text/plain", b"device is required", "").await;
+                return;
+            }
+            match query_param(query, "page") {
+                Some(page) => match ai_memory::get(&device, &page) {
+                    Ok(Some(entry)) => reply_json(wr, 200, &serde_json::to_value(entry).unwrap_or(Value::Null)).await,
+                    Ok(None) => reply_json(wr, 404, &json!({ "error": "note not found" })).await,
+                    Err(e) => reply_json(wr, e.status(), &json!({ "error": e.message() })).await,
+                },
+                None => match ai_memory::list(&device) {
+                    Ok(entries) => reply_json(wr, 200, &json!({ "entries": entries })).await,
+                    Err(e) => reply_json(wr, e.status(), &json!({ "error": e.message() })).await,
+                },
+            }
+        }
+        "POST" | "PUT" => {
+            let Ok(Some(body)) = read_json_body(wr, rd, rest, headers, MAX_MEMORY_BODY).await else {
+                return;
+            };
+            let Some(device) = json_field(&body, "device") else {
+                reply_json(wr, 400, &json!({ "error": "device is required" })).await;
+                return;
+            };
+            let Some(page) = json_field(&body, "page") else {
+                reply_json(wr, 400, &json!({ "error": "page is required" })).await;
+                return;
+            };
+            let summary = json_field(&body, "summary").unwrap_or_default();
+            let lines: Vec<String> = body
+                .get("lines")
+                .and_then(|l| l.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let locked = body.get("locked").and_then(|l| l.as_bool()).unwrap_or(false);
+            let revision = body.get("revision").and_then(|r| r.as_u64()).map(|r| r as u32);
+            let op = match json_field(&body, "op").unwrap_or("replace") {
+                "append" => ai_memory::Op::Append,
+                "update" => ai_memory::Op::Update,
+                _ => ai_memory::Op::Replace,
+            };
+            match ai_memory::upsert(device, page, summary, &lines, locked, revision, op) {
+                Ok(entry) => reply_json(wr, 200, &serde_json::to_value(entry).unwrap_or(Value::Null)).await,
+                Err(e) => reply_json(wr, e.status(), &json!({ "error": e.message() })).await,
+            }
+        }
+        "DELETE" => {
+            // Body may carry {device,page}; fall back to query parameters.
+            let body = match headers.get("content-length").and_then(|v| v.parse::<usize>().ok()) {
+                Some(len) if len > 0 => match read_json_body(wr, rd, rest, headers, MAX_MEMORY_BODY).await {
+                    Ok(b) => b,
+                    Err(_) => return,
+                },
+                _ => None,
+            };
+            let device = body.as_ref().and_then(|b| json_field(b, "device")).map(String::from)
+                .or_else(|| query_param(query, "device"))
+                .unwrap_or_default();
+            let page = body.as_ref().and_then(|b| json_field(b, "page")).map(String::from)
+                .or_else(|| query_param(query, "page"))
+                .unwrap_or_default();
+            if device.is_empty() || page.is_empty() {
+                reply_json(wr, 400, &json!({ "error": "device and page are required" })).await;
+                return;
+            }
+            match ai_memory::delete(&device, &page) {
+                Ok(()) => reply_json(wr, 200, &json!({ "ok": true })).await,
+                Err(e) => reply_json(wr, e.status(), &json!({ "error": e.message() })).await,
+            }
+        }
+        _ => {
+            let _ = respond(wr, "405 Method Not Allowed", "text/plain", b"method not allowed", "").await;
+        }
+    }
+}
+
+/// `POST /ai/debug-artifacts`: write one step artifact into the run directory (disabled by default).
+async fn handle_debug_artifacts(
+    wr: &mut OwnedWriteHalf,
+    _method: &str,
+    headers: &HashMap<String, &str>,
+    rest: &[u8],
+    rd: &mut OwnedReadHalf,
+) {
+    if !origin_ok(headers) {
+        let _ = respond(wr, "403 Forbidden", "text/plain", b"cross-site request forbidden", "").await;
+        return;
+    }
+    let Ok(Some(body)) = read_json_body(wr, rd, rest, headers, MAX_DEBUG_BODY).await else {
+        return;
+    };
+    let Some(run_id) = json_field(&body, "runId") else {
+        reply_json(wr, 400, &json!({ "error": "runId is required" })).await;
+        return;
+    };
+    let Some(file) = json_field(&body, "file") else {
+        reply_json(wr, 400, &json!({ "error": "file is required" })).await;
+        return;
+    };
+    let raw = json_field(&body, "data").unwrap_or_default();
+    let bytes: Vec<u8> = if file.ends_with(".jpg") || file.ends_with(".jpeg") || file.ends_with(".png") {
+        let b64 = raw
+            .split(',').last()
+            .unwrap_or(raw)
+            .replace(|c: char| c.is_whitespace(), "");
+        base64::engine::general_purpose::STANDARD
+            .decode(b64.as_bytes())
+            .unwrap_or_default()
+    } else {
+        raw.as_bytes().to_vec()
+    };
+    match ai_debug::write_artifact(run_id, file, &bytes) {
+        Ok(path) => {
+            let run_dir = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            reply_json(wr, 200, &json!({ "runDir": run_dir, "file": file })).await;
+        }
+        Err(e) => reply_json(wr, e.status(), &json!({ "error": e.message() })).await,
     }
 }
 
@@ -555,7 +814,7 @@ async fn write_text(wr: &mut OwnedWriteHalf, text: &str) -> std::io::Result<()> 
 
 fn config_json(cfg: &VideoConfig) -> String {
     format!(
-        r#"{{"type":"config","platform":{},"device":{},"codec":{},"mime":{},"width":{},"height":{},"description":{},"rotation":{}}}"#,
+        r#"{{"type":"config","platform":{},"device":{},"codec":{},"mime":{},"width":{},"height":{},"description":{},"rotation":{},"gestures":{}}}"#,
         serde_json::to_string(&cfg.platform).unwrap_or_default(),
         serde_json::to_string(&cfg.device).unwrap_or_default(),
         serde_json::to_string(&cfg.codec).unwrap_or_default(),
@@ -563,7 +822,8 @@ fn config_json(cfg: &VideoConfig) -> String {
         cfg.width,
         cfg.height,
         serde_json::to_string(&cfg.description).unwrap_or_default(),
-        cfg.rotation
+        cfg.rotation,
+        serde_json::to_string(&cfg.gestures).unwrap_or_default()
     )
 }
 
@@ -756,6 +1016,43 @@ mod tests {
         for bad in ["../entry.js", "..%2fentry.js", "entry.js.map", "admin.js", ""] {
             assert!(ai_module_body(bad).is_none(), "{bad} must not be served");
         }
+    }
+
+    #[test]
+    fn pinch_control_message_parses_over_ws_json() {
+        let msg: ControlMsg = serde_json::from_str(
+            r#"{"type":"pinch","cx":0.5,"cy":0.4,"r1":0.3,"r2":0.12,"duration_ms":500}"#,
+        )
+        .expect("pinch JSON must deserialize through the WS control channel");
+        match msg {
+            ControlMsg::Pinch { cx, cy, r1, r2, duration_ms } => {
+                assert!((cx - 0.5).abs() < 1e-6);
+                assert!((cy - 0.4).abs() < 1e-6);
+                assert!((r1 - 0.3).abs() < 1e-6);
+                assert!((r2 - 0.12).abs() < 1e-6);
+                assert_eq!(duration_ms, 500);
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn config_json_carries_gesture_list() {
+        let cfg = VideoConfig {
+            platform: "android".into(),
+            device: "dev".into(),
+            codec: "avc1.42E01F".into(),
+            mime: "video/avc".into(),
+            width: 1080,
+            height: 1920,
+            description: "".into(),
+            rotation: 0,
+            gestures: vec!["tap".into(), "swipe".into(), "long_press".into(), "pinch".into()],
+        };
+        let json = config_json(&cfg);
+        assert!(json.contains(r#""gestures":["tap","swipe","long_press","pinch"]"#));
+        let parsed: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["gestures"][3], json!("pinch"));
     }
 
     #[test]
