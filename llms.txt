@@ -1,6 +1,6 @@
 # PhoneBeam
 
-> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single ~2.9 MB Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. No cloud service is involved.
+> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single ~3.0 MB Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. Frontend assets are minified into `src/web/dist` (107 KB total; AI JS 58.2 KB uncompressed / 20.1 KB gzip) and embedded at build time. No cloud service is involved.
 
 - Repository: https://github.com/Siblingsl/phonebeam
 - npm package: https://www.npmjs.com/package/phonebeam
@@ -110,7 +110,7 @@ The AI control layer is optional, model-pluggable, and disabled by default. No m
 - Controls: tap, swipe, wheel scroll, Android/iOS keys, volume, power, notifications/quick settings on Android, soft keyboard/wake/paste on iOS, text input, PNG screenshot.
 - Standalone window: dark ambient background, rounded phone frame, in-window floating pill control capsule.
 - Privacy: all capture, serving, decoding, and input injection happen locally; no telemetry or cloud relay.
-- FPS: Android sends no frames while static; iOS idles around 20 fps; both reach roughly 50–60 fps while content changes.
+- FPS: Android sends no frames while static; iOS idles around 20 fps; with motion both approach the 60 fps device cap (measured: Android ~59.7 fps idle and ~59.8 fps while AI runs; iOS ~56 fps during continuous home-screen swipes). Android's `--fps` defaults to `0` (no software cap, follows device refresh); Android static 0 frames is expected. The standalone AI panel and confirm bar reserve bottom stage space so they never cover the picture; `?embed=1` has no controls.
 
 ## Common questions
 
