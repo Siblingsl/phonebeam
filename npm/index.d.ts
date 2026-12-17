@@ -141,8 +141,24 @@ export interface PhoneBeamAIConfig {
     showFirstRunNotice: boolean;
     sendFullFrame: boolean;
   };
+  /** Screenshot annotation mode sent to the model (default `none`). */
+  annotate?: 'none' | 'grid' | 'som';
+  /** Local per-device layout memory; off by default. */
+  memory?: PhoneBeamAIMemoryConfig;
+  /** Step debug artifact collection; off by default. */
+  debugArtifacts?: PhoneBeamAIDebugArtifactsConfig;
   /** Optional confirm callback; missing callback means high-risk actions are denied by default. */
   onConfirm?: PhoneBeamAIConfirmHandler;
+}
+
+/** Local layout memory toggle (P2-B). */
+export interface PhoneBeamAIMemoryConfig {
+  enabled: boolean;
+}
+
+/** Step debug artifact collector toggle (P2-C). */
+export interface PhoneBeamAIDebugArtifactsConfig {
+  enabled: boolean;
 }
 
 /** Six-stage timing record for one dispatched action (metrics collector entry). */
