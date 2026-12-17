@@ -38,6 +38,24 @@ pub struct VideoConfig {
     pub description: String,
     /// Clockwise degrees to rotate the decoded picture to show it upright.
     pub rotation: u32,
+    /// Gesture verbs the device backend can accept, e.g. `tap`/`swipe`/`long_press`/`pinch`.
+    /// The Planner / command parser must not send gestures missing from this list.
+    pub gestures: Vec<String>,
+}
+
+/// Gesture capability list for a platform. iOS CoreDevice HID is single-contact, so pinch
+/// (two-pointer) is reported as unsupported; the client must not send it.
+pub fn gestures_for(platform: &str) -> Vec<String> {
+    match platform {
+        "android" => vec!["tap", "swipe", "long_press", "pinch"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        _ => vec!["tap", "swipe", "long_press"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -87,12 +105,28 @@ pub enum ControlMsg {
         #[serde(default = "default_long_press_ms")]
         duration_ms: u64,
     },
+    /// Two-pointer pinch / zoom. `(cx, cy)` is the gesture centre, `r1`/`r2` the starting and
+    /// ending finger radii, all normalized 0..1 on the displayed picture. `duration_ms` clamps
+    /// to 100..2000 on the backend.
+    Pinch {
+        cx: f32,
+        cy: f32,
+        r1: f32,
+        r2: f32,
+        #[serde(default = "default_pinch_ms")]
+        duration_ms: u64,
+    },
     Keyframe,
     Ping,
 }
 
 fn default_swipe_ms() -> u64 {
     220
+}
+
+/// Default pinch gesture duration in milliseconds (clamped to 100..2000 on the backends).
+pub fn default_pinch_ms() -> u64 {
+    360
 }
 
 /// Default long-press hold time in milliseconds (clamped to 300..3000 by the backends).
@@ -222,6 +256,7 @@ impl Hub {
             "rotation": self.rotation.load(Ordering::Relaxed),
             "codec": cfg.as_ref().map(|c| c.codec.clone()),
             "mime": cfg.as_ref().map(|c| c.mime.clone()),
+            "gestures": cfg.as_ref().map(|c| c.gestures.clone()).unwrap_or_else(|| gestures_for(&self.platform)),
             "frames": self.frames.load(Ordering::Relaxed),
             "keyframes": self.keyframes.load(Ordering::Relaxed),
             "bytes": self.bytes.load(Ordering::Relaxed),
@@ -249,6 +284,54 @@ mod tests {
             }
             other => panic!("wrong variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn pinch_default_duration_and_parse() {
+        let msg: ControlMsg = serde_json::from_str(
+            r#"{"type":"pinch","cx":0.5,"cy":0.5,"r1":0.3,"r2":0.15}"#,
+        )
+        .expect("pinch without duration_ms should parse");
+        match msg {
+            ControlMsg::Pinch { cx, cy, r1, r2, duration_ms } => {
+                assert!((cx - 0.5).abs() < 1e-6);
+                assert!((cy - 0.5).abs() < 1e-6);
+                assert!((r1 - 0.3).abs() < 1e-6);
+                assert!((r2 - 0.15).abs() < 1e-6);
+                assert_eq!(duration_ms, default_pinch_ms());
+                assert_eq!(duration_ms, 360);
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pinch_explicit_duration_parses() {
+        let msg: ControlMsg = serde_json::from_str(
+            r#"{"type":"pinch","cx":0.2,"cy":0.8,"r1":0.1,"r2":0.4,"duration_ms":1200}"#,
+        )
+        .expect("explicit pinch duration should parse");
+        match msg {
+            ControlMsg::Pinch { r1, r2, duration_ms, .. } => {
+                assert!((r1 - 0.1).abs() < 1e-6);
+                assert!((r2 - 0.4).abs() < 1e-6);
+                assert_eq!(duration_ms, 1200);
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn platform_gesture_lists() {
+        assert_eq!(
+            gestures_for("android"),
+            vec!["tap", "swipe", "long_press", "pinch"]
+        );
+        assert_eq!(
+            gestures_for("ios"),
+            vec!["tap", "swipe", "long_press"]
+        );
+        assert!(!gestures_for("ios").contains(&"pinch".to_string()));
     }
 
     #[test]
