@@ -645,6 +645,31 @@ export function locateFromUiTree(xml, description, opts = {}) {
  * @param {{width:number, height:number}} [image]
  * @returns {{x:number,y:number,confidence:number}|null}
  */
+function extractJsonObject(text) {
+  const s = String(text || '');
+  const start = s.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return s.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
 export function parseVisionPoint(input, image) {
   let raw = input;
   if (typeof input === 'string') {
@@ -655,12 +680,22 @@ export function parseVisionPoint(input, image) {
       try {
         raw = JSON.parse(input);
       } catch {
-        return null;
+        // Some OpenAI-compatible gateways wrap the JSON in tags such as
+        // <escape>{...}</escape>, markdown fences, or short prose. Salvage the
+        // first balanced JSON object instead of discarding a valid coordinate.
+        const candidate = extractJsonObject(input);
+        if (!candidate) return null;
+        try {
+          raw = JSON.parse(candidate);
+        } catch {
+          return null;
+        }
       }
     }
   }
   if (!raw || typeof raw !== 'object') return null;
 
+  if (raw.x === null || raw.x === undefined || raw.y === null || raw.y === undefined) return null;
   let x = Number(raw.x);
   let y = Number(raw.y);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
