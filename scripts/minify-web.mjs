@@ -115,6 +115,8 @@ rows.push({ file: 'index.html', src: Buffer.byteLength(htmlSrc), dist: Buffer.by
 const embedSrc = readFileSync(join(SRC, 'embed.js'), 'utf8');
 const embedDist = esbuildTransform(embedSrc, { loader: 'js', format: 'iife' }).trim();
 writeFile('embed.js', embedDist);
+// Same browser bundle is shipped inside the npm package (`phonebeam/embed.js`).
+writeFileSync(join(ROOT, 'npm', 'embed.js'), embedDist);
 rows.push({ file: 'embed.js', src: Buffer.byteLength(embedSrc), dist: Buffer.byteLength(embedDist) });
 
 // 3. AI ES modules: minify per file, keep relative imports and export names.
