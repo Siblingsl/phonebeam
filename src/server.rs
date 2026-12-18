@@ -125,6 +125,54 @@ async fn handle_conn(stream: TcpStream, hub: Arc<Hub>) {
     }
 
     match (method, path) {
+        ("GET", "/window/info") => {
+            let host = headers.get("host").copied().unwrap_or("");
+            if let Some(origin) = headers.get("origin") {
+                if !same_origin(origin, host) {
+                    let _ = respond(&mut wr, "403 Forbidden", "text/plain", b"cross-site request forbidden", "").await;
+                    return;
+                }
+            }
+            let body = crate::window::info().to_string();
+            let _ = respond(&mut wr, "200 OK", "application/json", body.as_bytes(), "Cache-Control: no-store\r\n").await;
+        }
+        ("POST", p) if p.starts_with("/window/") => {
+            let host = headers.get("host").copied().unwrap_or("");
+            if let Some(origin) = headers.get("origin") {
+                if !same_origin(origin, host) {
+                    let _ = respond(&mut wr, "403 Forbidden", "text/plain", b"cross-site request forbidden", "").await;
+                    return;
+                }
+            }
+            if headers.get("sec-fetch-site").copied() == Some("cross-site") {
+                let _ = respond(&mut wr, "403 Forbidden", "text/plain", b"cross-site request forbidden", "").await;
+                return;
+            }
+            // The window actions carry a tiny JSON body (`{"value":true}` / rect coordinates);
+            // anything bigger than 1 KiB is a client bug and is rejected without draining.
+            let len = headers
+                .get("content-length")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            if len > 1024 {
+                let _ = respond(&mut wr, "413 Payload Too Large", "text/plain", b"window body too large", "").await;
+                return;
+            }
+            let body = match read_body(&mut rd, &rest, len).await {
+                Ok(b) => b,
+                Err(_) => {
+                    let _ = respond(&mut wr, "400 Bad Request", "text/plain", b"truncated body", "").await;
+                    return;
+                }
+            };
+            let (code, payload) = crate::window::command(p, &body);
+            let status = match code {
+                200 => "200 OK",
+                400 => "400 Bad Request",
+                _ => "409 Conflict",
+            };
+            let _ = respond(&mut wr, status, "application/json", payload.to_string().as_bytes(), "Cache-Control: no-store\r\n").await;
+        }
         ("GET", "/ai.js") => {
             let _ = respond(
                 &mut wr,
