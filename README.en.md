@@ -1,7 +1,7 @@
 # PhoneBeam
 
 > Stream Android and iOS screens to your desktop, browser, or any project.
-> **A single ~3.1 MB Rust binary: one-command CLI, a dark ambient single window with a rounded phone frame and floating pill control capsule, and a two-line `<phone-beam>` web component / npm package.**
+> **A single ~3.1 MB Rust binary: one-command CLI, a standalone window that adapts to the device aspect ratio with the picture filling the window and a two-row floating capsule toolbar at the bottom of the picture, and a two-line `<phone-beam>` web component / npm package.**
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE) ![Rust](https://img.shields.io/badge/Rust-2021-orange.svg) ![Binary](https://img.shields.io/badge/release-2.9%20MB-brightgreen.svg)
 
@@ -16,7 +16,7 @@ PhoneBeam packs Android / iOS capture sessions, a local HTTP + WebSocket server,
 ## Features
 
 - **One terminal command**: run `phonebeam`. It discovers Android / iPhone devices over USB automatically; with a single device it starts mirroring immediately, with multiple devices it shows a selection menu.
-- **Cohesive single-window design**: a dark radial-gradient backdrop with the phone picture centered inside a softly rounded frame (14px corners, hairline highlight, soft shadow) and balanced margins on all sides. A 40px-wide flat pill control capsule floats inside the window on the right, vertically centered, never touching the edges or covering the picture. Buttons:
+- **Cohesive single-window design**: the window adapts to the device aspect ratio (`phone_h = window height - 36`, `phone_w = round(phone_h × dw/dh)`) and the phone picture fills the content area with no top/bottom black bars or black backdrop padding. Only when the page runs in a browser viewport wider/taller than the device ratio (e.g. 1440×960 desktop browser or 390×844 narrow) are the extra areas filled by a live blurred ambient canvas (`canvas#ambient`); before the first frame and in the empty/disconnected state the canvas is hidden and only the dark radial gradient shows — no black blocks. The right-side vertical menu is gone: every menu item keeps the minimal 30×30 rounded icon-button look and now lives in a frosted translucent capsule toolbar floating at the bottom of the picture in two horizontal rows (Android 16 items = 2×8, iOS 15 items = 8+7), not in a separate black strip. Buttons:
   Home / Back / Recents / Volume ± (press-and-hold repeat) / Mute / Power / Rotate / Notifications / Quick Settings / Soft keyboard / Wake / Paste / Text input / Screenshot PNG / Fullscreen / Keyframe / Session info.
 - **Embed into any project**: two lines with `<script src="…/embed.js">` + `<phone-beam>`, or a one-line `iframe`, or one line `startPhoneBeam('ios')` in an Electron/Node main process via the npm package.
 - **Tiny footprint**: ~**2.9 MB** release binary (hand-written minimal HTTP/1.1 + WebSocket server, fat LTO + `opt-level="z"` + strip).
@@ -71,7 +71,7 @@ cargo install --path .               # installs to ~/.cargo/bin (on PATH by defa
 ## Quick Start
 
 ```powershell
-phonebeam                # auto-pick a device, open the single window (rounded picture + floating pill capsule; outer CLI shows a menu if several devices)
+phonebeam                # auto-pick a device, open the single window (aspect-ratio-fit picture + two-row bottom floating toolbar; outer CLI shows a menu if several devices)
 phonebeam list           # list connected devices
 phonebeam -s 6d706def    # start with a specific adb serial / iOS UDID
 phonebeam android --open # mirror Android in a browser tab (full demo page with header/footer)
@@ -94,7 +94,7 @@ Interactive selection with multiple devices (shown by the outer `phonebeam` comm
 
 | Command | Description |
 |---|---|
-| `phonebeam` | Auto-detect a device and open the single window (rounded picture + in-window floating pill capsule); interactive selection when multiple devices exist |
+| `phonebeam` | Auto-detect a device and open the single window (aspect-ratio-fit picture + two-row bottom floating toolbar); interactive selection when multiple devices exist |
 | `phonebeam -s <id>` | Start with a specific device (`--serial` / `--udid` aliases) |
 | `phonebeam list [--json]` | List Android / iOS devices |
 | `phonebeam android [options]` | Start an Android session (AVC/AVCC) |
@@ -112,7 +112,7 @@ Interactive selection with multiple devices (shown by the outer `phonebeam` comm
 | `--max-size <px>` | `1600` | Android longest edge in pixels; 0 = native resolution |
 | `--bit-rate <bps>` | `8000000` | Android video bit rate |
 | `--fps <n>` | `0` | Android frame-rate cap; `0` = no software cap (follows the device refresh rate, recommended) |
-| `--window` / `--app` | Default for bare invocation | Open the single standalone window (rounded phone frame + in-window floating pill capsule, centered in the work area and clear of the taskbar) |
+| `--window` / `--app` | Default for bare invocation | Open the single standalone window (aspect-ratio-fit picture + two-row bottom floating toolbar, centered in the work area and clear of the taskbar) |
 | `--open` | off | Open the local demo page in the default browser once ready |
 | `--json` | off | JSON output for `list` |
 
@@ -124,13 +124,30 @@ Every streaming command starts a local server on `127.0.0.1:<port>` and prints o
 
 On session end it prints `{"event":"ended","platform":"…","reason":"…"}`; `stderr` carries logs (`RUST_LOG=debug|info|off`).
 
-## Standalone window (`--window`) and the floating pill capsule
+## Standalone window (`--window`) and the two-row floating capsule toolbar
 
-Bare `phonebeam` enables `--window` by default and launches one Chrome/Edge `--app` window without an address bar, centered in the system work area (automatically clear of the taskbar).
+Bare `phonebeam` enables `--window` by default and launches one Chrome/Edge `--app` window without an address bar, sized from the device aspect ratio and centered in the system work area (automatically clear of the taskbar).
 
-- **Dark ambient backdrop + rounded picture frame**: a low-contrast dark radial gradient fills the window; the phone picture scales to fit with 14px rounded corners, a 1px highlight hairline and a soft shadow, leaving a balanced 12px margin on the top, bottom and left.
-- **In-window floating pill capsule**: placed 10px from the inside right edge and vertically centered. A 40px-wide flat pill (solid dark fill, hairline border, soft shadow, no costly backdrop blur) holds 30px icon buttons, showing only the controls valid for Android or iOS. It never touches the edges or covers the picture, and recenters/shrinks naturally when the platform has fewer buttons.
+- **Window adapts to the device aspect ratio; picture fills the content area**: `FRAME_PAD_X = FRAME_PAD_Y = 0`; `win_h = min(work_area_h - 12, 960)` (min 420), `phone_h = win_h - 36` (title bar/frame only), `phone_w = round(phone_h × dw/dh)`, `win_w = phone_w + 16`. No right-capsule width or top/bottom padding is reserved, so the standalone window has no black bars or black backdrop; the device picture fills the content area. Only when the page runs in a browser viewport beyond the device ratio (e.g. 1440×960 desktop browser or 390×844 narrow) are the leftover areas filled by a live `canvas#ambient` (center-cropped 160×90 from the current frame, `blur(30px) saturate(1.25) brightness(.48)`); it is hidden before the first frame and in the empty state (`.ready` only), leaving just the dark radial gradient with no black blocks.
+- **Two-row floating capsule toolbar at the bottom of the picture**: the right-side vertical capsule has been removed. `#side` is now a frosted translucent capsule centered at the bottom of the device picture (`rgba(14,18,23,.56)` + `backdrop-filter: blur(18px) saturate(140%)`, 1px light hairline, 18px radius, 272px wide) with an 8-column grid; each item remains a 30×30, 9px-radius icon button with the original hover/active feel (group separators are hidden in the grid). Android 16 items form **2 rows × 8**; iOS 15 items form **8+7**. The toolbar floats above the picture's bottom edge, adds no separate black area, and does not imitate a three-section navigation bar.
+- **Layered avoidance for AI panel, confirm bar and text input bar**: `layout()` writes `--toolbar-bottom` / `--toolbar-max` from the picture's visual bottom edge; `syncDock()` stacks text bar → AI panel → confirm bar upward starting 10px above the toolbar top (8px between layers), listening to `ai-panel` / `ai-confirm` visibility, the `textbar` `hidden` attribute and a `ResizeObserver`. All three are horizontally centered frosted overlays (`#ai-panel` / `#ai-confirm` / `.textbar` width `min(620/560px, calc(100% - 24px))`) that never overlap the toolbar or each other; the empty state has no black edges either.
 - Each session uses a throw-away browser profile so `--window-size` / `--window-position` are honored. On normal exit (`q` / `Ctrl+C` / device disconnect) the window closes itself and the profile is removed.
+
+**New standalone screenshots (2026-12-18, rebuilt after the redesign; real device + new `dist`)**:
+
+| Scene | Screenshot |
+|---|---|
+| Android main window 1440×960 (two-row bottom toolbar, no right rail) | `docs/screenshots/standalone-android-main-1440x960.png` |
+| Native `--app` window (picture fills, ambient only in corners) | `docs/screenshots/standalone-native-window.png` |
+| Android narrow 390×844 | `docs/screenshots/standalone-android-narrow-390x844.png` |
+| AI panel open | `docs/screenshots/standalone-ai-panel-1440x960.png` |
+| Real `gpt/auto` confirm bar + panel + toolbar | `docs/screenshots/standalone-ai-confirm-1440x960.png` |
+| Text input bar | `docs/screenshots/standalone-text-input-1440x960.png` |
+| Panel + confirm bar + text bar full-stack avoidance | `docs/screenshots/standalone-stacked-1440x960.png` |
+| Empty/disconnected state 1440×960 / 390×844 | `docs/screenshots/standalone-empty-1440x960.png`, `standalone-empty-narrow-390x844.png` |
+| iOS layout preview (**not a real iPhone**; 8+7) | `docs/screenshots/standalone-ios-layout-preview-1440x960.png`, `standalone-ios-layout-preview-narrow-390x844.png` |
+
+> The iPhone was offline over USB during this redesign retest (`phonebeam list` shows `ios (none)`), so no old build screenshot was passed off as new. The two iOS images are only layout previews with `data-platform` set to `ios` on the new build page; the frames are still Android. Real-device iPhone screenshots will be added once the phone is reconnected. Embed mode (`?embed=1`) is unchanged; its screenshots remain `docs/screenshots/embed-*.png`.
 
 Control-bar buttons (shown/hidden automatically per platform):
 
@@ -171,7 +188,7 @@ Mouse / keyboard: left click = tap, left drag = swipe, wheel = scroll, right cli
 <iframe src="http://127.0.0.1:PORT/?embed=1" style="width:360px;height:760px;border:0"></iframe>
 ```
 
-`?embed=1` shows the picture only and never displays any control bar (no header, footer toolbar, or right-side capsule); even if `?app=1` is also present, no controls appear. Touch, wheel, right-click back, and keyboard keys still work. The host must give the iframe a height (or `aspect-ratio`, e.g. fluid layout); the embedded page never loads `/ai.js` unless the host explicitly calls `createAI()`.
+`?embed=1` shows the picture only and never displays any control bar (no header, two-row bottom toolbar, right rail, or AI panel/confirm bar/text bar); even if `?app=1` is also present, no controls appear. Touch, wheel, right-click back, and keyboard keys still work. The host must give the iframe a height (or `aspect-ratio`, e.g. fluid layout); the embedded page never loads `/ai.js` unless the host explicitly calls `createAI()`.
 
 ### 3) npm package: Electron / Node main process
 
@@ -243,7 +260,7 @@ client → server text:
 ```
 
 Coordinates are normalized `0..1` in "display orientation". `GET /health` returns counters and current state (codec, size, frame counts, errors, etc.).
-The in-window floating pill capsule shares the same WebSocket as the picture, so there is no extra connection or decoding overhead. `src/web/embed.js` and `src/web/index.html` are two complete reference implementations.
+The two-row bottom toolbar shares the same WebSocket as the picture, so there is no extra connection or decoding overhead. `src/web/embed.js` and `src/web/index.html` are two complete reference implementations.
 
 ## AI Control
 
@@ -251,7 +268,7 @@ On top of mirroring and manual control, PhoneBeam ships an **optional, model-plu
 
 ### Standalone AI panel (`?app=1`)
 
-- The AI engine loads only in the standalone window (`phonebeam` enables `--window` by default; the page carries `?app=1`). Its entry button sits in the floating right-side pill capsule and opens a flat dark dock at the bottom of the window in the same solid/outline style as the capsule (no backdrop blur). Whenever the panel or confirm bar is visible, the stage reserves bottom space and the phone picture scales down proportionally, so neither ever covers the picture; expanding the log adjusts the reserved space in real time.
+- The AI engine loads only in the standalone window (`phonebeam` enables `--window` by default; the page carries `?app=1`). Its entry is the AI icon button in the two-row bottom toolbar; clicking it opens a frosted dark panel stacked above the toolbar (same translucent/outline language). The panel, confirm bar and text bar are positioned upward layer by layer from the toolbar top by `syncDock()` (starting 10px above, 8px between layers), so they never overlap each other or the toolbar; expanding the log reflows in real time.
 - The panel supports single-step actions (e.g. "tap the login button") and multi-step tasks (e.g. "open Settings, go to WLAN"), with a goal input, run/stop, mode selection (confirm / auto / dry-run), step log, and error messages.
 - The first open shows a privacy notice: AI sends the current screenshot to the configured model service; you confirm before continuing. The current provider stays visible while a run is active.
 - Double-pressing `Esc` (twice within 800ms) stops the run immediately; a single `Esc` keeps the existing "back to phone" behavior. On stop, the pending command queue is cleared and no further device input is sent.
@@ -317,7 +334,7 @@ ai.stop();
 
 ```powershell
 phonebeam android --open
-# After the page opens, click the AI button in the right-side capsule; or in the console:
+# After the page opens, click the AI button in the two-row bottom toolbar; or in the console:
 #   const ai = await window.__phoneBeamBridge.createAI({ planner: { ... }, mode: 'dry-run' });
 #   await ai.run('Open Settings, go to WLAN');
 ```
@@ -328,21 +345,21 @@ In an embedded project you can also call `snapshot()` first, connect your own ba
 
 ```
 Android phone ──adb──▶ on-device capture service (H.264) ──┐
-                                                           ├─▶ tokio capture task ─▶ Hub broadcast ─▶ minimal HTTP/WS server ─▶ browser WebCodecs decode ─▶ rounded picture + floating pill capsule (single window)
+                                                           ├─▶ tokio capture task ─▶ Hub broadcast ─▶ minimal HTTP/WS server ─▶ browser WebCodecs decode ─▶ picture fills window + two-row bottom floating toolbar (single window)
 iPhone        ──USB──▶ DisplayService (HEVC) ──────────────┘         ▲                                                             │
                                                                     └──────────── touch / keys / text / wheel ◀───────────────────┘
 ```
 
-- **Size**: release binary ~**3.1 MB** (final local §15 + slow-model refresh build 3,258,368 B; down ~65% from the earlier axum build at 8.63 MB). Dependencies: tokio/bytes/serde/serde_json/base64/log + local protocol implementation + idevice only.
+- **Size**: release binary ~**3.1 MB** (final local redesign build 3,262,464 B; down ~65% from the earlier axum build at 8.63 MB). Dependencies: tokio/bytes/serde/serde_json/base64/log + local protocol implementation + idevice only.
 - **HTTP/WS server**: `src/server.rs` is a tiny hand-written implementation (HTTP/1.1 parsing, built-in SHA-1 for the RFC6455 handshake, 7/16/64-bit frame lengths, masking, fragmentation, ping/pong/close, 1 MB frame cap).
 - **Frame path**: decoded AVCC/HVCC samples get only a 10-byte header and are written straight to TCP via the Hub broadcast with `TCP_NODELAY`; no transcoding, no re-muxing.
-- **Frontend**: WebCodecs `VideoDecoder` + `optimizeForLatency`, `ctx.drawImage(frame, 0, 0)` straight to canvas; the canvas uses `{ alpha: false, desynchronized: true }` to reduce compositing latency. `?app=1` is the cohesive single window (ambient backdrop + rounded picture frame + in-window floating pill capsule) where the panel/confirm dock dynamically reserves bottom stage space; the capsule shares the same WebSocket as the picture, adding no extra connection or decoder. The FPS figure counts decoded frames per second: Android shows 0 frames / 0 decoded fps when static and iOS ~20 fps idle are system characteristics (not stutter); both approach 60 fps while content changes.
-- **Frontend size**: readable sources stay in `src/web/` (Node tests import them directly); `node scripts/minify-web.mjs` uses esbuild to generate `src/web/dist/`, which Rust embeds at compile time. After the §15 additions, slow-model refresh, embedding and vision-JSON fixes, total dist is 153,465 B (index 40,396 B, embed 15,001 B, 16 AI JS modules 98,068 B; AI JS gzip 33,311 B). The documented 40 KiB uncompressed budget is still not met (98,068 B; gzip 33,311 B is within 40 KiB) and is recorded as a remaining item in §17.3. The final local release exe is 3,258,368 B.
+- **Frontend**: WebCodecs `VideoDecoder` + `optimizeForLatency`, `ctx.drawImage(frame, 0, 0)` straight to canvas; the canvas uses `{ alpha: false, desynchronized: true }` to reduce compositing latency. `?app=1` is the cohesive standalone window (zero padding, aspect-ratio-fit picture; `canvas#ambient` fills viewport leftovers with a live blurred frame; 8-column two-row frosted bottom toolbar; text bar / AI panel / confirm bar stacked upward; placeholder canvas hidden in the empty state); the toolbar shares the same WebSocket as the picture, adding no extra connection or decoder. The FPS figure counts decoded frames per second: Android shows 0 frames / 0 decoded fps when static and iOS ~20 fps idle are system characteristics (not stutter); both approach 60 fps while content changes.
+- **Frontend size**: readable sources stay in `src/web/` (Node tests import them directly); `node scripts/minify-web.mjs` uses esbuild to generate `src/web/dist/`, which Rust embeds at compile time. After the standalone UI redesign, total dist is 155,993 B (index 42,924 B, embed 15,001 B, 16 AI JS modules 98,068 B; AI JS gzip 33,311 B). The documented 40 KiB uncompressed budget is still not met (98,068 B; gzip 33,311 B is within 40 KiB) and is recorded as a remaining item in §17.3. The final local release exe is 3,262,464 B.
 - **Low-latency path**: Android defaults to `--fps 0` (no software pacing, avoiding 60 Hz frames dropped at the 16.67 ms boundary); the Android video socket uses a 256 KiB buffered reader and a single-scan NAL length conversion; WebSocket video frames are written with vectored I/O (no per-frame payload copy), and loopback links enable quick ACK.
 - **iOS input**: HID injection; back = left-edge gesture, recents = double-click Home, wheel = short swipe gesture; hvcC is re-parsed only on parameter-set frames.
 - **Developer Mode**: `src/devmode.rs` queries/triggers via Apple's AMFI service; fixes an `early eof` caused by reusing the connection (opens a fresh AMFI connection per request).
 
-Measured baseline (Windows 11 + Chrome hardware decode, OnePlus 6 / iPhone 13): Android 756×1600 AVC decodes fine; the single window is centered in a 1536×864 work area, clear of the taskbar, with the rounded picture and all 15 Android capsule buttons visible without scrolling; the iOS 1170×2532 HEVC capsule shrinks to iOS buttons and stays vertically centered. After optimization (precise per-interval sampling): Android unlocked swipe 3 runs `59.74 / 59.63 / 59.68 fps` (mean 59.68, SD 0.58–0.84); AI fake+dry-run continuous 2 runs `59.83 / 59.77 fps` (mean 59.80, +0.2% vs idle, within the ≤3% budget); iOS 2 runs `55.70 / 56.17 fps` (mean 55.94).
+Measured baseline (Windows 11 + Chrome hardware decode, OnePlus 6 / iPhone 13; figures below are from the rebuilt 2026-12-18 redesigned build): Android 756×1600 AVC decodes fine; at a 1440×960 page the device picture is `454×960` (`x=493,y=0`), the bottom toolbar is `272×76` (`x=584,y=870`, 8-column grid, 16 visible buttons in two rows), the AI panel `620×90` (`y=770..860`, 10px above the toolbar), the confirm bar `y=716..762`, the text input bar `560×47` (`y=813..860`) — panel/confirm/text bar/toolbar have zero overlap; in the native `--app` window (`366×768` content) the picture is `363×768` full height with only 1–3px ambient in corners; the empty state (offline WS stub) shows the full-screen gradient + two-row toolbar with `ambient` opacity 0 and no black blocks. Precise sampling (`?app=1`): Android unlocked swipe 3 runs `59.91 / 59.66 / 59.70 fps` (mean 59.76, SD 0.72–1.13); AI fake+dry-run 3 runs `59.90 / 59.60 / 59.67 fps` (mean 59.72, -0.07% vs idle). iOS previous-version 2 runs `55.70 / 56.17 fps` (mean 55.94; not retested, iPhone offline over USB this round).
 
 ## Repository layout
 
@@ -354,7 +371,7 @@ phonebeam/
 ├─ README.md                 Simplified Chinese docs
 ├─ README.en.md              English docs
 ├─ src/
-│  ├─ main.rs                Rust core CLI: single-device auto pick, android/ios/list/probe/devmode, single-window layout (work-area centering, rounded frame, capsule padding), profile cleanup (non-interactive)
+│  ├─ main.rs                Rust core CLI: single-device auto pick, android/ios/list/probe/devmode, single-window layout (device-aspect-ratio fit, zero-padding full-bleed picture), profile cleanup (non-interactive)
 │  ├─ server.rs              Hand-written HTTP/1.1 + WebSocket server (routes /, /embed.js, /health, /ws)
 │  ├─ session.rs             Hub: stream broadcast, counters, VideoConfig
 │  ├─ android.rs             Android capture & control
@@ -362,7 +379,7 @@ phonebeam/
 │  ├─ devmode.rs             iOS Developer Mode status/reveal/enable/accept
 │  ├─ codec.rs               avcC → codec string, hvcC → codec string
 │  └─ web/
-│     ├─ index.html          Self-contained demo page + cohesive standalone window (?app=1: ambient backdrop, rounded picture, floating pill capsule) + embed mode (?embed=1)
+│     ├─ index.html          Self-contained demo page + cohesive standalone window (?app=1: full-bleed picture, live ambient, two-row bottom floating toolbar, avoidance stack) + embed mode (?embed=1 pure picture)
 │     └─ embed.js            Zero-dependency <phone-beam> web component (GET /embed.js)
 ├─ npm/
 │  ├─ cli.js                 npm `phonebeam` entry: outer multi-device menu + forwarding to the native binary
@@ -382,11 +399,12 @@ phonebeam/
 Verified (Windows 11 + OnePlus 6 / iPhone 13):
 
 - `cargo test --release` passes (SHA-1 handshake vector, AVCC/HVCC codec strings).
-- Android device: `phonebeam` auto-detects and opens one standalone window (443×805, centered clear of the taskbar) — dark ambient backdrop, rounded phone frame with even margins, and a 42px-wide frosted-glass pill capsule floating inside the window on the right (vertically centered, never covering the picture); all 15 Android buttons fit without a scrollbar; Playwright verified the text input bar does not overlap the capsule; WebCodecs hardware AVC decode works.
+- Android device (2026-12-18, rebuilt after the redesign; `ONEPLUS A6000`): the standalone window adapts to the device aspect ratio and the picture fills the content area with no top/bottom black bars or black padding; the right-side vertical menu is gone and every menu item sits in the frosted two-row floating capsule toolbar at the bottom of the picture (Android 16 items = 2×8, keeping the 30×30 rounded icon-button look); `?embed=1` stays picture-only. New-build 1440×960 main window, 390×844 narrow, AI panel, real `gpt/auto` confirm bar, text bar, full-stack avoidance and empty state (1440×960, 390×844) all verified by screenshot with no black bars and no right rail; the native `--app` window screenshot verifies full-bleed fill. Regression: Node **274/274** (new `tests/app-layout.test.mjs` 7 checks), Rust **44/44**, API 29/29, embed 14/14, standalone app 19/19, real host 24/24, npm package 5/5, Android §15 7/7, slow gateway 7/7, real `gpt/auto` standalone 7/7 + embedded 8/8.
+- Standalone redesign acceptance (2026-12-18): `cargo build --release` rebuilt (3,262,464 B) and the new binary restarted the Android 18099 service; `node scripts/minify-web.mjs` rebuilt dist (index 42,924 B). New-build FPS sampling (`?app=1`): idle 3 runs 59.91/59.66/59.70 (mean 59.76), AI fake+dry-run 3 runs 59.90/59.60/59.67 (mean 59.72). Empty state verified via a CDP-injected offline WS stub: overlay "连接断开，正在重连…", `ambient` opacity 0, toolbar still 272×76 in two rows, full-screen dark gradient with no black blocks. The iPhone 13 was offline over USB this round (`list` → `ios (none)`), so no old screenshot was recycled; only clearly labelled 8+7 layout previews with `data-platform="ios"` on the new Android build frames were produced.
 - Multi-device: with Android and iPhone connected, bare `phonebeam` lets the outer Node CLI list both and wait for input; entering `2` selects the iPhone and opens the standalone windows; running the Rust core directly with multiple devices prints the device table and exits with code 2 without reading stdin.
-- iOS device (iPhone 13, iOS 27.0): HEVC `hvc1.1.C0000006…` 1170×2532 decodes; the standalone window automatically switches to iOS control-bar buttons (soft keyboard / wake / paste; mute / rotate / notifications / quick settings hidden); volume, text input, and PNG screenshot download all succeed; idle ~20 fps (standby cadence, UI shows "still"), continuous horizontal swipes measured 49–57 decoded fps (mean 50); earlier direct-WS steady 59–61 fps.
+- iOS device historical baseline (pre-redesign, iPhone 13, iOS 27.0; not retested in this round because USB was offline): HEVC `hvc1.1.C0000006…` 1170×2532 decodes; the standalone window automatically switches to iOS control-bar buttons (soft keyboard / wake / paste; mute / rotate / notifications / quick settings hidden); volume, text input, and PNG screenshot download all succeed; idle ~20 fps (standby cadence, UI shows "still"), continuous horizontal swipes measured 49–57 decoded fps (mean 50); earlier direct-WS steady 59–61 fps.
 - Embedding: `?embed=1` and the `<phone-beam>` custom element (including the legacy `<phone-bridge>` alias) decode video in Chromium; `startPhoneBeam` / the packed CLI were tested in a temporary project; importing the npm package's `phonebeam/embed.js` via an import map streams frames and lazy-loads `/ai.js`.
-- Embedding display fix (2026-12-18): fixed the component's default height collapse (`contain:strict` with no default ratio made hosts see only a black strip), empty `document.currentScript` under `<script type="module">`/bundled scripts (broke WS derivation and `createAI`), wrong `/assets/ws` inference when a host self-hosts `embed.js`, and silent retry loops when CSP `connect-src` blocks WebSocket. Regression: Node 267/267, Rust 44/44, API 29/29, embed 14/14, standalone app 19/19, real-host E2E 24/24 (1440×960 and 480×900 narrow), npm-package-form E2E 5/5, Android §15 7/7 + slow-gateway 7/7, iPhone §15 16/16; decoding also works in Chrome without the autoplay flag (`decoded>0`).
+- Embedding display fix (2026-12-18): fixed the component's default height collapse (`contain:strict` with no default ratio made hosts see only a black strip), empty `document.currentScript` under `<script type="module">`/bundled scripts (broke WS derivation and `createAI`), wrong `/assets/ws` inference when a host self-hosts `embed.js`, and silent retry loops when CSP `connect-src` blocks WebSocket. Regression: Node 267/267 at the time (274/274 after the redesign), Rust 44/44, API 29/29, embed 14/14, standalone app 19/19, real-host E2E 24/24 (1440×960 and 480×900 narrow), npm-package-form E2E 5/5, Android §15 7/7 + slow-gateway 7/7, iPhone §15 16/16; decoding also works in Chrome without the autoplay flag (`decoded>0`).
 - Real-model regression (2026-12-18, `gpt/auto` on the local test gateway; test config and keys are not committed): directly confirmed OpenAI Chat Completions SSE streaming HTTP 200 and `image_url` vision (accurate coordinates on a real phone screenshot); Android standalone **7/7** (19.3s), Android embedded **8/8** (59.7s), iPhone standalone **4/4** (36.1s), iPhone embedded **5/5** (90.5s), all with real screenshots + real multi-step model actions and no denied steps. The gateway wrapped vision JSON as `<escape>{...}</escape>`; `parseVisionPoint` now extracts the first balanced JSON object and rejects `null` coordinates (covered by a new unit test). The earlier `runcomputer/...` 502 was not reused or counted as acceptance.
 
 Known limits:
