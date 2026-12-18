@@ -36,20 +36,20 @@ test('createAI is the only place that dynamically imports /ai.js', () => {
     embedSrc.indexOf('createAI('),
     embedSrc.indexOf('_makeHost()'),
   );
-  assert.match(createAIBlock, /import\(SERVER_ORIGIN \+ '\/ai\.js'\)/);
+  assert.match(createAIBlock, /import\([^)]*'\/ai\.js'\)/);
 });
 
 test('base embed.js issues no AI network request', () => {
   // No fetch to AI endpoints; the only fetch in the host adapter is the optional /ui-tree tree.
   const fetches = embedSrc.match(/fetch\s*\(/g) || [];
   assert.equal(fetches.length, 1);
-  assert.match(embedSrc, /fetch\(SERVER_ORIGIN \+ '\/ui-tree'\)/);
+  assert.match(embedSrc, /fetch\(origin \+ '\/ui-tree'\)/);
   assert.doesNotMatch(embedSrc, /fetch\([^)]*\/ai/);
   assert.doesNotMatch(embedSrc, /['"]\/ai\/settings['"]/);
 });
 
 test('host adapter fetches /ui-tree as XML text and wires config.onConfirm', () => {
-  assert.match(embedSrc, /fetch\(SERVER_ORIGIN \+ '\/ui-tree'\)/);
+  assert.match(embedSrc, /fetch\(origin \+ '\/ui-tree'\)/);
   assert.match(embedSrc, /return await res\.text\(\)/);
   assert.doesNotMatch(embedSrc, /return await res\.json\(\)/);
   assert.match(embedSrc, /typeof config\.onConfirm === 'function'/);
@@ -80,6 +80,26 @@ test('host adapter exposes the contract §4.1 interface', () => {
   }
   assert.match(embedSrc, /wsOpen:\s*!!\(st\.ws && st\.ws\.readyState === 1\)/);
   assert.match(embedSrc, /hasFrame:\s*st\.ready && cv\.width > 1 && cv\.height > 1/);
+});
+
+test('embed.js has responsive default height and avoids strict size containment collapse', () => {
+  assert.doesNotMatch(embedSrc, /contain:\s*strict/);
+  assert.match(embedSrc, /aspect-ratio:\s*9\/19\.5/);
+  assert.match(embedSrc, /width:\s*min\(100%,420px\)/);
+});
+
+test('embed.js resolves script URL for module/bundled hosts and derives /ai.js origin from ws', () => {
+  assert.match(embedSrc, /document\.currentScript/);
+  assert.match(embedSrc, /performance\.getEntriesByType\('resource'\)/);
+  assert.match(embedSrc, /originFromWs\(/);
+  assert.match(embedSrc, /typeof globalThis\.PHONEBEAM_WS === 'string'/);
+});
+
+test('embed.js reports CSP-blocked WebSocket construction and failed auto-derived hosts', () => {
+  assert.match(embedSrc, /new WebSocket\(url\)/);
+  assert.match(embedSrc, /catch \(e\)[\s\S]*websocket blocked/);
+  assert.match(embedSrc, /宿主页面 CSP 的 connect-src/);
+  assert.match(embedSrc, /若 embed\.js 由宿主项目托管或打包/);
 });
 
 test('index.d.ts declares the AI type surface', () => {
