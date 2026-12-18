@@ -1418,3 +1418,27 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 3. 独立版确认取消：慢响应后确认条出现，取消后 0 动作发送，任务以 `confirm-rejected` 结束。
 4. 内嵌版 `createAI()`：同样慢响应多步 `find_tap "显示"` + `key back` → `done`，`onConfirm` 成功调用（1 次），`key back` `ticketRefreshed:true`，无 deny、无 expired-ticket。
 5. 真实网关复跑尝试（`real-ai-standalone happy`、`real-ai-embed`）：均因上游 HTTP 403 在首轮 planner 请求失败（0 动作，详见 §17.5 第 2 条），未计为通过。
+
+## 18. 2026-12-18 嵌入显示修复与真实模型回归
+
+### 18.1 嵌入不显示的根因与修复
+
+通过真实跨域宿主矩阵（宿主 `127.0.0.1:18130/18131` → PhoneBeam `18099`）逐项定位并修复：
+
+1. **组件高度塌陷（主因）**：旧 `embed.js` 为 `:host{contain:strict;min-height:80px}`，没有默认宽度或比例。宿主未给尺寸时 rect 仅 `1400×80`、canvas `38×80`；宿主常见 `height:100%` 落在 auto 父级时 rect `360×80`，表现为黑条/不显示。现改为 `contain:layout paint; min-height:80px; width:min(100%,420px); max-width:100%; max-height:100vh; aspect-ratio:9/19.5`；修复后无样式宿主可得到 `420×910`，流式 `height:100%` 宿主 `360×780`，固定尺寸容器保持原尺寸。
+2. **module / 打包脚本无法推导地址**：`<script type="module" src=".../embed.js">` 时 `document.currentScript` 为空，旧代码报“缺少 ws 地址”，`createAI()` 也无法推导 `/ai.js` 源。新增 `findEmbedScript()`（currentScript → `document.scripts` 中 `embed.js` → Resource Timing），支持脚本 `data-ws` 与 `window.PHONEBEAM_WS`，并由显式 WS URL 反推 HTTP(S) origin 供 `createAI()` / `fetchUiTree()` 使用。
+3. **宿主自托管/拷贝 `embed.js` 推导错误**：宿主 `/assets/embed.js` 无 `ws` 时旧代码连向 `/assets/ws` 并持续重连。现在错误浮层直接给出可操作提示（检查 PhoneBeam 与 CSP `connect-src`；自托管/打包时显式设置 `ws`）。
+4. **CSP `connect-src` 拦截静默重连**：Chrome 拦截 WebSocket 只触发 `onerror` 不触发 `onclose`；现在 `ws.onerror` 与构造异常均展示含 CSP 说明的错误并派发 `error` 事件。
+5. **iframe 高度属于宿主责任**：`?embed=1` 纯画面正常；iframe 不写高度时浏览器默认 150px，已在文档与示例中要求显式 `height` 或 `aspect-ratio`。
+6. **npm 包形态补齐**：`npm/embed.js`（与 `src/web/dist/embed.js` 字节一致，`minify-web.mjs` 生成、`prepack.js` 同步）、`npm/embed.d.ts`、`package.json` `exports`（`./embed.js`、`./embed`）。
+7. **确认正常项**：跨域 WS Origin 不限制；Shadow DOM 隔离正常；`?embed=1` / `?embed=1&app=1` 均无 header/footer/#side/AI DOM 且不加载 `/ai.js`（除非 `createAI()`）；真实鼠标点击产生 tap 控制消息；无 autoplay 手势的 Chrome 同样正常解码（`decoded>0`）。
+
+新增真实宿主示例 `examples/host-integration/index.html` + `README.md`（管理后台外壳、左侧导航、两张卡片分别演示 `<phone-beam>` 与 iframe、跨源 18099、响应式窄屏）；截图 `docs/screenshots/embed-host-1440x960.png`、`embed-host-480x900.png`、`embed-host-480x900-iframe.png`、`embed-iframe-pure-430x900.png`。
+
+### 18.2 全量回归（2026-12-18）
+
+- Node：`npm test` **266/266**；Rust：`cargo test --release` **44/44**。
+- E2E：API **29/29**、内嵌 **14/14**、独立版 **19/19**、真实宿主嵌入 **24/24**（1440×960 + 480×900 窄屏）、npm 包形态 **5/5**、Android §15 **7/7**、Android 慢网关 **7/7**、iPhone §15 **16/16**。
+- 真机真实模型（本地网关）：Android 独立版 **7/7**、Android 内嵌版 **8/8**、iPhone 独立版 **4/4**、iPhone 内嵌版 **5/5**（vision `find_tap` → `key back` → `done`，无 denied）。
+- 阻塞说明：用户点名的本地网关模型经网关的 `/chat/completions` 持续返回 HTTP 502（网关拿到上游模型列表而非 SSE 流），无法验证该模型多模态及完成真机多步；改用同一网关可用的另一真实视觉模型（真实手机截图可准确识别）完成上述真机回归。未修改用户网关配置，未将任何本地测试配置或密钥写入仓库与文档。
+- 前端 dist：合计 **153,071 B**（index 40,396 B、embed 15,001 B、AI JS 97,674 B / gzip 33,168 B）；release 二进制 3,258,368 B。
