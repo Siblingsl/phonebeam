@@ -35,6 +35,8 @@
   html.embed .overlay { top:0; left:0; right:0; bottom:0; border-radius:0; }
   /* Embed mode: every AI DOM is forced hidden and /ai.js is never loaded. */
   html.embed #ai-btn, html.embed #ai-panel, html.embed #ai-confirm, html.embed #ai-privacy, html.embed #ai-settings { display:none !important; }
+  /* Embed mode also never shows the standalone window chrome. */
+  html.embed #appbar, html.embed #dock-fab, html.embed .rz, html.embed #settings, html.embed #dock-grip { display:none !important; }
 
   /* ---- standalone window (--window => ?app=1): edge-to-edge ambient picture + floating 2-row dock ---- */
   #ambient { display:none; }
@@ -56,11 +58,70 @@
   html.app .overlay { inset:0; border-radius:0; background:rgba(12,17,22,.42); }
   html.app .modal { inset:0; border-radius:0; }
   html.app .toast { left:50%; }
-  html.app #side { position:absolute; left:50%; right:auto; top:auto; bottom:var(--toolbar-bottom, 14px); transform:translateX(-50%); z-index:5; display:grid; grid-template-columns:repeat(8, 1fr); grid-auto-rows:30px; gap:2px; width:min(272px, var(--toolbar-max, calc(100% - 16px))); max-width:none; max-height:none; padding:6px 8px; overflow:visible; background:rgba(14,18,23,.56); border:1px solid rgba(255,255,255,.16); border-radius:18px; box-shadow:0 10px 28px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.1); -webkit-backdrop-filter:blur(18px) saturate(140%); backdrop-filter:blur(18px) saturate(140%); }
+
+  /* ---- page-drawn title bar (only when the host window is managed by phonebeam) ---- */
+  #appbar { display:none; }
+  html.app #appbar { position:fixed; top:0; left:0; right:0; height:36px; z-index:30; display:none; align-items:center; gap:6px; padding:0 6px 0 10px; background:linear-gradient(180deg, rgba(24,30,38,.97), rgba(16,21,27,.95)); border-bottom:1px solid rgba(255,255,255,.07); color:#dbe4ee; font-size:12px; user-select:none; -webkit-user-select:none; }
+  html.app.managed #appbar { display:flex; }
+  html.app.managed main#stage { inset:36px 0 0 0; }
+  #appbar .ab-dot { width:8px; height:8px; border-radius:50%; background:#f59e0b; flex:none; box-shadow:0 0 0 3px rgba(245,158,11,.14); }
+  #appbar.live .ab-dot { background:#22c55e; box-shadow:0 0 0 3px rgba(34,197,94,.14); }
+  #appbar.down .ab-dot { background:#ef4444; box-shadow:0 0 0 3px rgba(239,68,68,.16); }
+  #appbar .ab-name { font-weight:600; letter-spacing:.1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:0 1 auto; }
+  #appbar .ab-state { color:#8b97a5; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; }
+  @media (max-width:420px) { #appbar .ab-state { display:none; } }
+  #appbar .ab-spacer { flex:1; }
+  #appbar button.ab { width:28px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; background:transparent; border:1px solid transparent; border-radius:7px; color:#c6d0da; flex:none; }
+  #appbar button.ab:hover { background:rgba(255,255,255,.1); color:#fff; }
+  #appbar button.ab:active { background:rgba(255,255,255,.18); }
+  #appbar button.ab.close:hover { background:#dc2626; border-color:#dc2626; color:#fff; }
+  #appbar button.ab svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; }
+
+  /* ---- edge/corner resize grips (frameless window; the page drives the rect) ---- */
+  .rz { display:none; position:fixed; z-index:40; }
+  html.app.managed .rz { display:block; }
+  .rz-n { top:0; left:10px; right:10px; height:4px; cursor:ns-resize; }
+  .rz-s { bottom:0; left:10px; right:10px; height:4px; cursor:ns-resize; }
+  .rz-w { left:0; top:10px; bottom:10px; width:4px; cursor:ew-resize; }
+  .rz-e { right:0; top:10px; bottom:10px; width:4px; cursor:ew-resize; }
+  .rz-nw { left:0; top:0; width:10px; height:10px; cursor:nwse-resize; }
+  .rz-ne { right:0; top:0; width:10px; height:10px; cursor:nesw-resize; }
+  .rz-sw { left:0; bottom:0; width:10px; height:10px; cursor:nesw-resize; }
+  .rz-se { right:0; bottom:0; width:10px; height:10px; cursor:nwse-resize; }
+
+  /* ---- collapsible control dock: hidden by default, opened from the half-circle handle ---- */
+  html.app #side { position:fixed; left:var(--dock-x, 12px); top:var(--dock-y, 120px); right:auto; bottom:auto; transform:none; z-index:25; display:none; grid-template-columns:repeat(8, 1fr); grid-auto-rows:30px; gap:2px; width:272px; max-width:none; max-height:none; padding:16px 8px 6px; overflow:visible; background:rgba(14,18,23,.62); border:1px solid rgba(255,255,255,.16); border-radius:16px; box-shadow:0 14px 34px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.1); -webkit-backdrop-filter:blur(18px) saturate(140%); backdrop-filter:blur(18px) saturate(140%); }
+  html.app.dock-open #side { display:grid; }
   html.app #side .sep { display:none; }
   html.app #side button.icon { width:30px; height:30px; border-radius:9px; color:#d7e1ea; justify-self:center; }
   html.app #side button.icon:hover { background:rgba(255,255,255,.14); color:#fff; border-color:transparent; }
   html.app #side button.icon:active, html.app #side button.icon.on { background:#2563eb; color:#fff; }
+  #dock-grip { display:none; position:absolute; top:2px; left:0; right:0; height:12px; cursor:grab; touch-action:none; }
+  html.app #dock-grip { display:block; }
+  #dock-grip::after { content:""; position:absolute; left:50%; top:4px; width:34px; height:4px; margin-left:-17px; border-radius:2px; background:rgba(255,255,255,.3); }
+  #dock-grip:active { cursor:grabbing; }
+
+  /* half-circle handle pinned to the right edge; the only dock chrome while collapsed */
+  #dock-fab { display:none; }
+  html.app #dock-fab { position:fixed; right:0; bottom:10px; z-index:26; width:14px; height:42px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:14px 0 0 14px; border:1px solid rgba(255,255,255,.18); border-right:none; background:rgba(18,23,30,.74); color:#cfd8e3; box-shadow:-4px 0 16px rgba(0,0,0,.36); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); transition:width .15s ease, background .15s ease; }
+  html.app #dock-fab:hover { width:19px; background:rgba(34,42,53,.9); color:#fff; }
+  html.app.dock-open #dock-fab { background:rgba(37,99,235,.78); border-color:rgba(96,165,250,.62); color:#fff; }
+  #dock-fab svg { width:12px; height:12px; }
+
+  /* ---- settings sheet ---- */
+  #settings .set-row { display:flex; align-items:flex-start; gap:10px; padding:9px 0; border-top:1px solid rgba(255,255,255,.07); }
+  #settings .set-row:first-of-type { border-top:none; }
+  #settings .set-main { flex:1; min-width:0; }
+  #settings .set-main b { display:block; font-size:13px; font-weight:600; color:#e6edf3; }
+  #settings .set-main span { display:block; margin-top:2px; font-size:11.5px; color:#8b97a5; line-height:1.5; }
+  #settings .switch { position:relative; width:38px; height:22px; flex:none; margin-top:1px; }
+  #settings .switch input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
+  #settings .switch i { position:absolute; inset:0; border-radius:999px; background:rgba(255,255,255,.16); transition:background .15s; pointer-events:none; }
+  #settings .switch i::after { content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform .15s; }
+  #settings .switch input:checked + i { background:#2563eb; }
+  #settings .switch input:checked + i::after { transform:translateX(16px); }
+  #settings kbd { display:inline-block; min-width:15px; padding:0 4px; border:1px solid rgba(255,255,255,.18); border-bottom-width:2px; border-radius:4px; font:11px/1.6 ui-monospace, "Cascadia Mono", Consolas, monospace; color:#cfd8e3; }
+  #settings .ver { font:11.5px/1.7 ui-monospace, "Cascadia Mono", Consolas, monospace; color:#9aa6b2; user-select:text; }
 
   /* ---- AI entry button (matches capsule icon style; no continuous animation when running) ---- */
   #ai-btn { position:relative; }
@@ -156,7 +217,23 @@
   <symbol id="i-key" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
   <symbol id="i-ai" viewBox="0 0 24 24"><path d="M12 3l1.7 4.6L18.3 9l-4.6 1.7L12 15.3l-1.7-4.6L5.7 9l4.6-1.4L12 3z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v2.2M12 18.6v2.2M4.9 7.9l1.9 1.1M17.2 15l1.9 1.1M4.9 16.1l1.9-1.1M17.2 9l1.9-1.1"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 24 24"><rect x="4" y="8" width="12" height="12" rx="2"/><path d="M8 8V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></symbol>
 </svg>
+<div id="appbar" role="banner" aria-label="窗口标题栏">
+  <span class="ab-dot" aria-hidden="true"></span>
+  <span class="ab-name" id="ab-name">PhoneBeam</span>
+  <span class="ab-state" id="ab-state">连接中…</span>
+  <span class="ab-spacer"></span>
+  <button class="ab" id="ab-settings" title="设置" aria-label="设置"><svg><use href="#i-gear"/></svg></button>
+  <button class="ab" id="ab-min" title="最小化" aria-label="最小化"><svg><use href="#i-min"/></svg></button>
+  <button class="ab" id="ab-max" title="最大化" aria-label="最大化"><svg><use href="#i-max"/></svg></button>
+  <button class="ab close" id="ab-close" title="关闭" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+</div>
 <header>
   <div class="title">
     <span id="dot" class="dot"></span>
@@ -166,9 +243,19 @@
   <div id="stats">—</div>
 </header>
 <main id="stage">
+  <div class="rz rz-n"  data-dir="n"  aria-hidden="true"></div>
+  <div class="rz rz-s"  data-dir="s"  aria-hidden="true"></div>
+  <div class="rz rz-w"  data-dir="w"  aria-hidden="true"></div>
+  <div class="rz rz-e"  data-dir="e"  aria-hidden="true"></div>
+  <div class="rz rz-nw" data-dir="nw" aria-hidden="true"></div>
+  <div class="rz rz-ne" data-dir="ne" aria-hidden="true"></div>
+  <div class="rz rz-sw" data-dir="sw" aria-hidden="true"></div>
+  <div class="rz rz-se" data-dir="se" aria-hidden="true"></div>
   <canvas id="ambient" width="160" height="90" aria-hidden="true"></canvas>
   <canvas id="screen" width="16" height="9"></canvas>
+  <button id="dock-fab" title="控制栏（点击展开 / 收起）" aria-label="控制栏" aria-expanded="false"><svg><use href="#i-chev"/></svg></button>
   <aside id="side" aria-label="设备控制">
+    <div id="dock-grip" title="拖动工具栏" aria-label="拖动工具栏" role="separator"></div>
     <button class="icon" data-key="home" title="主页"><svg><use href="#i-home"/></svg></button>
     <button class="icon" data-key="back" title="返回 (Esc)"><svg><use href="#i-back"/></svg></button>
     <button class="icon" data-key="recents" title="多任务"><svg><use href="#i-recents"/></svg></button>
@@ -202,6 +289,34 @@
     <div class="card">
       <h3>会话信息 <button class="close" id="btn-info-close">关闭</button></h3>
       <pre id="info-body"></pre>
+    </div>
+  </div>
+
+  <!-- Settings sheet: only switches that act on the real window -->
+  <div id="settings" class="modal" hidden>
+    <div class="card">
+      <h3>设置 <button class="close" id="settings-close">关闭</button></h3>
+      <div class="set-row">
+        <div class="set-main"><b>窗口置顶</b><span>让独立窗口始终浮在其他窗口之上（SetWindowPos HWND_TOPMOST）。</span></div>
+        <label class="switch"><input type="checkbox" id="set-ontop" aria-label="窗口置顶"><i></i></label>
+      </div>
+      <div class="set-row">
+        <div class="set-main"><b>记住窗口位置与大小</b><span>关闭时把当前窗口矩形写入本机配置，下次启动按保存的位置和尺寸打开。</span></div>
+        <label class="switch"><input type="checkbox" id="set-remember" aria-label="记住窗口位置与大小"><i></i></label>
+      </div>
+      <div class="set-row">
+        <div class="set-main"><b>AI 服务配置</b><span>模型、Base URL、代理与运行模式都在 AI 配置面板里；这里直接打开它。</span></div>
+        <button id="set-ai" style="flex:none">打开 AI 配置</button>
+      </div>
+      <div class="set-row">
+        <div class="set-main"><b>快捷键</b><span>
+          <kbd>Esc</kbd> 收起工具栏 / 返回 · <kbd>Backspace</kbd> 删除 · <kbd>Enter</kbd> 回车<br>
+          滚轮滚动 · 右键返回 · 双击标题栏最大化 · 音量按钮长按连续调节
+        </span></div>
+      </div>
+      <div class="set-row">
+        <div class="set-main"><b>版本信息</b><div class="ver" id="set-version">—</div></div>
+      </div>
     </div>
   </div>
 
@@ -390,6 +505,13 @@
     $('state').textContent = detail || s;
     const dot = $('dot');
     dot.className = 'dot' + (s === 'streaming' || s === 'ready' ? ' ok' : (s === 'error' || s === 'ended' ? ' bad' : ''));
+    const ab = $('ab-state');
+    if (ab) ab.textContent = detail || s;
+    const bar = $('appbar');
+    if (bar) {
+      bar.classList.toggle('live', s === 'streaming' || s === 'ready');
+      bar.classList.toggle('down', s === 'error' || s === 'ended');
+    }
   }
 
   function showOverlay(text) {
@@ -695,7 +817,11 @@
           state.rotation = ((msg.rotation || 0) % 360 + 360) % 360;
           state.frameGeneration++;
           if (msg.platform) document.body.dataset.platform = msg.platform;
-          if (msg.device) { $('device').textContent = msg.device; document.title = msg.device + ' · PhoneBeam'; }
+          if (msg.device) {
+            $('device').textContent = msg.device;
+            $('ab-name').textContent = msg.device;
+            document.title = windowTitle(msg.device);
+          }
           setState('streaming', '串流中');
           configureDecoder(msg);
           layout();
@@ -779,12 +905,12 @@
     canvas.style.transform = 'rotate(' + state.rotation + 'deg)';
     canvas.style.transformOrigin = 'center center';
     if (isApp) {
-      const rootEl = document.documentElement;
       const visW = Math.round(dw * scale), visH = Math.round(dh * scale);
       const topGap = Math.max(0, Math.round((stage.clientHeight - visH) / 2));
-      rootEl.style.setProperty('--toolbar-bottom', Math.max(12, topGap + 14) + 'px');
-      rootEl.style.setProperty('--toolbar-max', Math.max(120, visW - 16) + 'px');
-      syncDock();
+      appRoot.style.setProperty('--toolbar-bottom', Math.max(12, topGap + 14) + 'px');
+      appRoot.style.setProperty('--toolbar-max', Math.max(120, visW - 16) + 'px');
+      positionOverlays();
+      keepDockInBounds();
     }
   }
 
@@ -888,16 +1014,20 @@
   // In embed mode the button is display:none and no AI event is bound at all.
   const aiBtn = $('ai-btn');
   let aiPanel = null;
+  // Shared lazy loader: /ai.js is fetched on the first AI entry point (button or Settings row).
+  async function ensureAIPanel() {
+    const mod = await import('/ai.js');
+    if (!aiPanel) {
+      aiPanel = await mod.mountStandalonePanel(bridge, {
+        onAI: (ai) => { window.phoneBeamAI = ai; },
+      });
+    }
+    return aiPanel;
+  }
   if (aiBtn && !document.documentElement.classList.contains('embed')) {
     aiBtn.addEventListener('click', async () => {
       try {
-        const mod = await import('/ai.js');
-        if (!aiPanel) {
-          aiPanel = await mod.mountStandalonePanel(bridge, {
-            onAI: (ai) => { window.phoneBeamAI = ai; },
-          });
-        }
-        aiPanel.open();
+        (await ensureAIPanel()).open();
       } catch (e) {
         toast('AI 模块加载失败');
       }
@@ -982,10 +1112,277 @@
   $('btn-info-close').addEventListener('click', () => { $('info').hidden = true; });
   $('info').addEventListener('click', (e) => { if (e.target === $('info')) $('info').hidden = true; });
 
+  // ---------------------------------------------------------------------------
+  // Standalone window shell: page-drawn title bar, collapsible dock, settings.
+  // Inert unless /window/info reports a window managed by phonebeam, so the
+  // browser-tab mode and ?embed=1 never gain any of it.
+  // ---------------------------------------------------------------------------
+  const win = { managed: false, maximized: false, onTop: false, remember: false, info: null };
+  const dockEl = $('side'), fabEl = $('dock-fab'), gripEl = $('dock-grip'), appbarEl = $('appbar');
+  const DOCK_KEY = 'pb.dock';
+  const appRoot = document.documentElement;
+
+  function windowTitle(device) {
+    const port = location.port || '0';
+    return 'PhoneBeam #' + port + (device ? ' · ' + device : '');
+  }
+  if (isApp) document.title = windowTitle('');
+
+  function winPost(verb, payload) {
+    return fetch('/window/' + verb, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+      cache: 'no-store',
+    }).then((r) => r.json()).catch(() => ({ ok: false, error: 'request failed' }));
+  }
+  async function winInfo() {
+    try {
+      const r = await fetch('/window/info', { cache: 'no-store' });
+      return await r.json();
+    } catch (_) { return null; }
+  }
+
+  function saveDockState() {
+    try {
+      localStorage.setItem(DOCK_KEY, JSON.stringify({ open: !!appRoot.classList.contains('dock-open'), x: win.dockX, y: win.dockY }));
+    } catch (_) {}
+  }
+  function readDockState() {
+    try {
+      const raw = localStorage.getItem(DOCK_KEY);
+      if (!raw) return null;
+      const v = JSON.parse(raw);
+      return { open: !!v.open, x: typeof v.x === 'number' ? v.x : null, y: typeof v.y === 'number' ? v.y : null };
+    } catch (_) { return null; }
+  }
+
+  function dockBounds() {
+    const w = dockEl.offsetWidth || 272;
+    const h = dockEl.offsetHeight || 120;
+    const top = win.managed ? 36 : 0;
+    return {
+      w, h,
+      minX: 6,
+      maxX: Math.max(6, window.innerWidth - w - 6),
+      minY: top + 6,
+      maxY: Math.max(top + 6, window.innerHeight - h - 6),
+    };
+  }
+  function clampDock(x, y) {
+    const b = dockBounds();
+    return {
+      x: Math.min(b.maxX, Math.max(b.minX, Math.round(x))),
+      y: Math.min(b.maxY, Math.max(b.minY, Math.round(y))),
+    };
+  }
+  function defaultDockPos() {
+    const b = dockBounds();
+    const r = canvas.getBoundingClientRect();
+    const top = r.height > 8 ? r.top : (win.managed ? 36 : 0);
+    const bottom = r.height > 8 ? r.bottom : window.innerHeight;
+    // Open in the middle of the picture: it never covers the phone's own Dock row, and the
+    // panel is a free floating layer the user can drag anywhere inside the window.
+    const mid = Math.round((top + bottom) / 2 - b.h / 2);
+    return { x: Math.round((window.innerWidth - b.w) / 2), y: Math.max(b.minY, Math.min(b.maxY, mid)) };
+  }
+  function applyDockPos(x, y, save) {
+    const p = clampDock(x, y);
+    dockEl.style.left = p.x + 'px';
+    dockEl.style.top = p.y + 'px';
+    win.dockX = p.x;
+    win.dockY = p.y;
+    if (save) saveDockState();
+    positionOverlays();
+  }
+  function setDockOpen(open) {
+    const was = appRoot.classList.contains('dock-open');
+    appRoot.classList.toggle('dock-open', !!open);
+    if (fabEl) fabEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open && !was) {
+      // Measure after the panel is laid out, then place it inside the window.
+      const pos = (win.dockX != null && win.dockY != null) ? clampDock(win.dockX, win.dockY) : defaultDockPos();
+      applyDockPos(pos.x, pos.y, false);
+    }
+    saveDockState();
+    positionOverlays();
+  }
+  function toggleDock() {
+    setDockOpen(!appRoot.classList.contains('dock-open'));
+  }
+
+  function syncMaxIcon() {
+    const btn = $('ab-max');
+    if (!btn) return;
+    btn.title = win.maximized ? '还原' : '最大化';
+    btn.setAttribute('aria-label', btn.title);
+    const use = btn.querySelector('use');
+    if (use) use.setAttribute('href', win.maximized ? '#i-restore' : '#i-max');
+    appRoot.classList.toggle('maximized', !!win.maximized);
+  }
+
+  async function refreshWindowState() {
+    const info = await winInfo();
+    if (!info || !info.managed) return null;
+    win.info = info;
+    win.managed = true;
+    win.maximized = !!info.maximized;
+    win.onTop = !!info.alwaysOnTop;
+    win.remember = !!info.remember;
+    appRoot.classList.add('managed');
+    if (info.device) {
+      $('ab-name').textContent = info.device;
+      document.title = windowTitle(info.device);
+    }
+    const setOn = $('set-ontop'), setRem = $('set-remember');
+    if (setOn) setOn.checked = win.onTop;
+    if (setRem) setRem.checked = win.remember;
+    syncMaxIcon();
+    const ver = $('set-version');
+    if (ver) {
+      ver.textContent = 'PhoneBeam v' + (info.version || '?') + ' · 端口 ' + (info.port || location.port) +
+        '\n窗口句柄 ' + (info.hwnd || '—') + ' · 样式 ' + (info.style || '—') +
+        '\n无边框 ' + (info.frameless ? '是' : '否') + ' · 圆角偏好 ' + (info.cornerPreference === 2 ? 'ROUND' : String(info.cornerPreference)) +
+        '\n设备 ' + (info.device || '—');
+    }
+    return info;
+  }
+
+  async function bootWindowShell() {
+    if (!isApp) return;
+    // The Rust side styles the window right after it appears; poll briefly until it is managed.
+    for (let i = 0; i < 30; i++) {
+      const info = await refreshWindowState();
+      if (info) break;
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    if (!win.managed) return;
+    const saved = readDockState();
+    if (saved) { win.dockX = saved.x; win.dockY = saved.y; }
+    setDockOpen(saved ? saved.open : false);
+  }
+
+  // Title bar: native move loop, double click maximise, window buttons.
+  if (appbarEl) {
+    appbarEl.addEventListener('pointerdown', (e) => {
+      if (!win.managed || e.button !== 0) return;
+      if (e.target.closest('button')) return;
+      if (e.detail > 1) return; // second click of a double click
+      winPost('drag', { hit: 'caption' });
+    });
+    appbarEl.addEventListener('dblclick', (e) => {
+      if (!win.managed || e.target.closest('button')) return;
+      winPost('toggle-maximize', {}).then((r) => { win.maximized = !!(r && r.maximized); syncMaxIcon(); layout(); });
+    });
+  }
+  $('ab-min').addEventListener('click', () => { if (win.managed) winPost('minimize', {}); });
+  $('ab-max').addEventListener('click', () => {
+    if (!win.managed) return;
+    winPost('toggle-maximize', {}).then((r) => { win.maximized = !!(r && r.maximized); syncMaxIcon(); layout(); });
+  });
+  $('ab-close').addEventListener('click', () => { if (win.managed) winPost('close', {}); });
+  $('ab-settings').addEventListener('click', () => openSettings());
+
+  // Edge / corner resizing: the page measures the pointer and drives the window rect.
+  let rz = null;
+  document.querySelectorAll('.rz').forEach((h) => {
+    h.addEventListener('pointerdown', async (e) => {
+      if (!win.managed || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try { h.setPointerCapture(e.pointerId); } catch (_) {}
+      const info = win.info && win.info.rect ? win.info : await winInfo();
+      if (!info || !info.rect) return;
+      const dpr = (info.client && info.client.dpr) || window.devicePixelRatio || 1;
+      rz = { dir: h.dataset.dir, base: info.rect, sx: e.clientX, sy: e.clientY, dpr, last: 0 };
+      h.addEventListener('pointermove', onResizeMove);
+      h.addEventListener('pointerup', endResize);
+      h.addEventListener('pointercancel', endResize);
+    });
+  });
+  function onResizeMove(e) {
+    if (!rz) return;
+    const now = performance.now();
+    if (now - rz.last < 16) return;
+    rz.last = now;
+    const dx = Math.round((e.clientX - rz.sx) * rz.dpr);
+    const dy = Math.round((e.clientY - rz.sy) * rz.dpr);
+    let { x, y, w, h } = rz.base;
+    if (rz.dir.includes('e')) w += dx;
+    if (rz.dir.includes('s')) h += dy;
+    if (rz.dir.includes('w')) { x += dx; w -= dx; }
+    if (rz.dir.includes('n')) { y += dy; h -= dy; }
+    if (w < 320) { if (rz.dir.includes('w')) x = rz.base.x + rz.base.w - 320; w = 320; }
+    if (h < 400) { if (rz.dir.includes('n')) y = rz.base.y + rz.base.h - 400; h = 400; }
+    winPost('rect', { x, y, w, h });
+  }
+  function endResize(e) {
+    const h = e.currentTarget;
+    h.removeEventListener('pointermove', onResizeMove);
+    h.removeEventListener('pointerup', endResize);
+    h.removeEventListener('pointercancel', endResize);
+    rz = null;
+    refreshWindowState().then(() => layout());
+  }
+
+  // Dock: half-circle handle toggles it; the grip drags it anywhere inside the window.
+  fabEl.addEventListener('click', toggleDock);
+  gripEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try { gripEl.setPointerCapture(e.pointerId); } catch (_) {}
+    const start = { x: e.clientX, y: e.clientY, left: dockEl.offsetLeft, top: dockEl.offsetTop };
+    const move = (ev) => applyDockPos(start.left + ev.clientX - start.x, start.top + ev.clientY - start.y, false);
+    const up = (ev) => {
+      gripEl.removeEventListener('pointermove', move);
+      gripEl.removeEventListener('pointerup', up);
+      gripEl.removeEventListener('pointercancel', up);
+      applyDockPos(start.left + ev.clientX - start.x, start.top + ev.clientY - start.y, true);
+    };
+    gripEl.addEventListener('pointermove', move);
+    gripEl.addEventListener('pointerup', up);
+    gripEl.addEventListener('pointercancel', up);
+  });
+  gripEl.addEventListener('dblclick', () => { const p = defaultDockPos(); applyDockPos(p.x, p.y, true); });
+
+  // Settings sheet: every switch calls the real Win32 action before it stays on.
+  function openSettings() {
+    $('settings').hidden = false;
+    refreshWindowState();
+  }
+  $('settings-close').addEventListener('click', () => { $('settings').hidden = true; });
+  $('settings').addEventListener('click', (e) => { if (e.target === $('settings')) $('settings').hidden = true; });
+  $('set-ontop').addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    const r = await winPost('always-on-top', { value: on });
+    if (!r || !r.ok) { e.target.checked = !on; toast('置顶失败：' + ((r && r.error) || '窗口未就绪')); return; }
+    win.onTop = !!r.alwaysOnTop;
+    toast(win.onTop ? '窗口已置顶' : '已取消置顶');
+  });
+  $('set-remember').addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    const r = await winPost('remember', { value: on });
+    if (!r || !r.ok) { e.target.checked = !on; toast('保存失败：' + ((r && r.error) || '窗口未就绪')); return; }
+    win.remember = !!r.remember;
+    toast(win.remember ? '已开启：记住窗口位置与大小' : '已关闭：不再记住窗口位置');
+  });
+  $('set-ai').addEventListener('click', async () => {
+    $('settings').hidden = true;
+    try {
+      await ensureAIPanel();
+      const btn = $('ai-settings-btn');
+      if (btn) btn.click();
+    } catch (e) {
+      toast('AI 模块加载失败');
+    }
+  });
+
   document.addEventListener('keydown', (e) => {
     if (e.target === textInput || e.target === text2) return;
     if (e.key === 'Escape') {
-      if (!$('info').hidden) { $('info').hidden = true; }
+      if (!$('settings').hidden) { $('settings').hidden = true; }
+      else if (appRoot.classList.contains('dock-open')) { setDockOpen(false); }
+      else if (!$('info').hidden) { $('info').hidden = true; }
       else if (!$('textbar').hidden) { toggleTextBar(false); }
       else { notifyManualInput(); send({ type: 'key', name: 'back' }); }
       e.preventDefault();
@@ -993,43 +1390,45 @@
     else if (e.key === 'Enter') { notifyManualInput(); send({ type: 'key', name: 'enter' }); e.preventDefault(); }
   });
 
-  window.addEventListener('resize', layout);
+  window.addEventListener('resize', () => { layout(); keepDockInBounds(); });
 
-  // Standalone dock stack: the floating 2-row toolbar is anchored to the picture bottom;
-  // the text bar, AI panel and confirm bar are layered upward in that order with an 8px gap,
-  // so they never overlap each other or the toolbar, whatever combination is open.
-  function syncDock() {
-    const rootEl = document.documentElement;
-    if (!rootEl.classList.contains('app')) return;
-    const sideEl = $('side'), panelEl = $('ai-panel'), confirmEl = $('ai-confirm'), textbarEl = $('textbar');
-    const sideCS = sideEl ? getComputedStyle(sideEl) : null;
-    const sideBottom = Math.max(0, parseFloat(sideCS && sideCS.bottom) || 0);
-    const sideH = sideEl && sideCS && sideCS.display !== 'none' ? sideEl.offsetHeight : 0;
-    let y = sideBottom + sideH + 10;
-    const tOpen = !!(textbarEl && !textbarEl.hidden);
-    rootEl.style.setProperty('--textbar-bottom', y + 'px');
-    if (tOpen) y += textbarEl.offsetHeight + 8;
-    const pOpen = !!(panelEl && panelEl.classList.contains('open'));
-    rootEl.style.setProperty('--panel-bottom', y + 'px');
-    if (pOpen) y += panelEl.offsetHeight + 8;
-    const cOpen = !!(confirmEl && confirmEl.classList.contains('show'));
-    rootEl.style.setProperty('--confirm-bottom', y + 'px');
-    if (cOpen) y += confirmEl.offsetHeight + 8;
+  // Overlay stack: the dock floats freely, so the text bar / AI panel / confirm bar are
+  // anchored to the window bottom and lifted above the dock only when it sits low enough.
+  function positionOverlays() {
+    if (!appRoot.classList.contains('app')) return;
+    const panelEl = $('ai-panel'), confirmEl = $('ai-confirm'), textbarEl = $('textbar');
+    let base = 14;
+    if (appRoot.classList.contains('dock-open') && dockEl) {
+      const r = dockEl.getBoundingClientRect();
+      base = Math.max(14, Math.round(window.innerHeight - r.top) + 8);
+      base = Math.min(base, Math.max(14, window.innerHeight - 190));
+    }
+    appRoot.style.setProperty('--textbar-bottom', base + 'px');
+    let y = base;
+    if (textbarEl && !textbarEl.hidden) y += textbarEl.offsetHeight + 8;
+    appRoot.style.setProperty('--panel-bottom', y + 'px');
+    if (panelEl && panelEl.classList.contains('open')) y += panelEl.offsetHeight + 8;
+    appRoot.style.setProperty('--confirm-bottom', y + 'px');
   }
-  if (document.documentElement.classList.contains('app')) {
-    const panelEl = $('ai-panel'), confirmEl = $('ai-confirm'), textbarEl = $('textbar'), sideEl = $('side');
-    const dockObs = new MutationObserver(syncDock);
+  function keepDockInBounds() {
+    if (!win.managed || win.dockX == null) return;
+    applyDockPos(win.dockX, win.dockY, false);
+  }
+
+  if (appRoot.classList.contains('app')) {
+    const panelEl = $('ai-panel'), confirmEl = $('ai-confirm'), textbarEl = $('textbar');
+    const dockObs = new MutationObserver(positionOverlays);
     if (panelEl) dockObs.observe(panelEl, { attributes: true, attributeFilter: ['class'] });
     if (confirmEl) dockObs.observe(confirmEl, { attributes: true, attributeFilter: ['class'] });
     if (textbarEl) dockObs.observe(textbarEl, { attributes: true, attributeFilter: ['hidden'] });
     if (window.ResizeObserver) {
-      const dockRo = new ResizeObserver(syncDock);
+      const dockRo = new ResizeObserver(positionOverlays);
       if (panelEl) dockRo.observe(panelEl);
       if (confirmEl) dockRo.observe(confirmEl);
       if (textbarEl) dockRo.observe(textbarEl);
-      if (sideEl) dockRo.observe(sideEl);
     }
-    syncDock();
+    positionOverlays();
+    bootWindowShell();
   }
 
   setInterval(() => {
