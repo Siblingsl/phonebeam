@@ -5,6 +5,21 @@
   "license": "GPL-3.0-only",
   "main": "npm/index.js",
   "types": "npm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./npm/index.d.ts",
+      "default": "./npm/index.js"
+    },
+    "./embed.js": {
+      "types": "./npm/embed.d.ts",
+      "default": "./npm/embed.js"
+    },
+    "./embed": {
+      "types": "./npm/embed.d.ts",
+      "default": "./npm/embed.js"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "phonebeam": "npm/cli.js"
   },
