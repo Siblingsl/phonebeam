@@ -154,11 +154,16 @@ Mouse / keyboard: left click = tap, left drag = swipe, wheel = scroll, right cli
 <phone-beam style="width:360px;height:760px"></phone-beam>
 ```
 
-- Without a `ws` attribute it connects to `/ws` on the host that served `embed.js`; for multiple sessions set `ws="ws://127.0.0.1:OTHER_PORT/ws"`.
+- Without a `ws` attribute it connects to `/ws` on the host that served `embed.js`; for multiple sessions set `ws="ws://127.0.0.1:OTHER_PORT/ws"`. Script-tag `data-ws` and `window.PHONEBEAM_WS` are also honored.
+- The `:host` defaults to `width:min(100%,420px); aspect-ratio:9/19.5; max-height:100vh` (no longer requires a parent with an explicit height); hosts can override with explicit width/height.
 - Zero dependencies, Shadow DOM isolation, auto-fits the container, handles rotation; the legacy tag `<phone-bridge>` remains as a compatible alias.
 - Properties / methods: `el.status` (`{ ready, state, fps, idle, decoded, frames, config, error }`), `el.wsUrl`, `el.send(obj)`, `el.key('home'|'back'|'recents'|'power'|'volume_up'|'volume_down'|'mute'|'rotate'|…)`, `el.tap(x,y)`, `el.swipe(x1,y1,x2,y2,ms)`, `el.text('…')`, `el.keyframe()`.
 - Events: `ready` (detail = config), `stats` (detail = `{fps,idle,decoded}`, once per second), `error`, `ended`.
 - Use the custom tag directly in React/Vue (e.g. `<phone-beam style={{width:360,height:760}} />`).
+- With `<script type="module">`, a bundler (Vite/webpack), or a host that self-hosts/copies `embed.js`, the browser cannot infer the PhoneBeam port from the script URL: pass `ws="ws://127.0.0.1:PORT/ws"` explicitly (or `data-ws` / `window.PHONEBEAM_WS`).
+- The host CSP must allow `ws://127.0.0.1:PORT` in `connect-src` (and `http://127.0.0.1:PORT` in `script-src`, plus `/ai.js` if `createAI` is used). When blocked, the component now shows a concrete error overlay and emits `error` instead of hanging on "connecting…".
+
+> **Picture not showing after embedding?** Check the host height first: iframes need `height` or `aspect-ratio` (browsers default an iframe to 150px tall); `<phone-beam>` uses a 9:19.5 default ratio when unsized, but a parent with `height:0`, `overflow:hidden`, or `display:none` will still clip it. Cross-origin WebSocket is not Origin-restricted, so no extra CORS setup is needed; browser autoplay policy does not affect decoding (WebCodecs + canvas needs no autoplay gesture). See [examples/host-integration](examples/host-integration/README.md) for a real host example and troubleshooting table (with 1440×960 and 480×900 narrow-width screenshots).
 
 ### 2) One-line iframe (no code)
 
@@ -166,7 +171,7 @@ Mouse / keyboard: left click = tap, left drag = swipe, wheel = scroll, right cli
 <iframe src="http://127.0.0.1:PORT/?embed=1" style="width:360px;height:760px;border:0"></iframe>
 ```
 
-`?embed=1` shows the picture only and never displays any control bar (no header, footer toolbar, or right-side capsule); even if `?app=1` is also present, no controls appear. Touch, wheel, right-click back, and keyboard keys still work.
+`?embed=1` shows the picture only and never displays any control bar (no header, footer toolbar, or right-side capsule); even if `?app=1` is also present, no controls appear. Touch, wheel, right-click back, and keyboard keys still work. The host must give the iframe a height (or `aspect-ratio`, e.g. fluid layout); the embedded page never loads `/ai.js` unless the host explicitly calls `createAI()`.
 
 ### 3) npm package: Electron / Node main process
 
@@ -200,6 +205,16 @@ const session = await startPhoneBeam('android', { maxSize: 1280, fps: 60, bitRat
 The returned Promise resolves after the `ready` event; on failure it rejects with the last lines of stderr. The legacy API name `startPhoneBridge` still works.
 For iframe / `<webview>` embedding use `session.embed` (`?embed=1`: picture only, no controls); `session.url` is the full demo page with header and toolbar.
 Binary lookup order: `options.exe` → `PHONEBEAM_EXE` env var → bundled `npm/bin/phonebeam.exe` (Windows x64) → repo `target/{release,debug}` → `phonebeam` on `PATH`.
+
+The npm package also exports the browser web component (`npm/embed.js`, byte-identical to the standalone `embed.js`, with `npm/embed.d.ts` types). Bundler projects can import it and connect via the `ws` attribute to `session.ws`:
+
+```js
+import 'phonebeam/embed.js'; // or 'phonebeam/embed' (exports: "./embed.js" / "./embed")
+```
+
+```html
+<phone-beam ws="ws://127.0.0.1:PORT/ws" style="width:360px;height:760px"></phone-beam>
+```
 
 ### 4) Direct WebSocket + WebCodecs (fully custom UI)
 
@@ -322,7 +337,7 @@ iPhone        ──USB──▶ DisplayService (HEVC) ────────�
 - **HTTP/WS server**: `src/server.rs` is a tiny hand-written implementation (HTTP/1.1 parsing, built-in SHA-1 for the RFC6455 handshake, 7/16/64-bit frame lengths, masking, fragmentation, ping/pong/close, 1 MB frame cap).
 - **Frame path**: decoded AVCC/HVCC samples get only a 10-byte header and are written straight to TCP via the Hub broadcast with `TCP_NODELAY`; no transcoding, no re-muxing.
 - **Frontend**: WebCodecs `VideoDecoder` + `optimizeForLatency`, `ctx.drawImage(frame, 0, 0)` straight to canvas; the canvas uses `{ alpha: false, desynchronized: true }` to reduce compositing latency. `?app=1` is the cohesive single window (ambient backdrop + rounded picture frame + in-window floating pill capsule) where the panel/confirm dock dynamically reserves bottom stage space; the capsule shares the same WebSocket as the picture, adding no extra connection or decoder. The FPS figure counts decoded frames per second: Android shows 0 frames / 0 decoded fps when static and iOS ~20 fps idle are system characteristics (not stutter); both approach 60 fps while content changes.
-- **Frontend size**: readable sources stay in `src/web/` (Node tests import them directly); `node scripts/minify-web.mjs` uses esbuild to generate `src/web/dist/`, which Rust embeds at compile time. After the §15 additions and slow-model refresh, total dist is 151,034 B (index 40,396 B, embed 12,964 B, 16 AI JS modules 97,674 B; AI JS gzip 33,168 B). The documented 40 KiB uncompressed budget is still not met (97,674 B; gzip 33,168 B is within 40 KiB) and is recorded as a remaining item in §17.3. The final local release exe is 3,258,368 B.
+- **Frontend size**: readable sources stay in `src/web/` (Node tests import them directly); `node scripts/minify-web.mjs` uses esbuild to generate `src/web/dist/`, which Rust embeds at compile time. After the §15 additions, slow-model refresh and embedding fixes, total dist is 153,071 B (index 40,396 B, embed 15,001 B, 16 AI JS modules 97,674 B; AI JS gzip 33,168 B). The documented 40 KiB uncompressed budget is still not met (97,674 B; gzip 33,168 B is within 40 KiB) and is recorded as a remaining item in §17.3. The final local release exe is 3,258,368 B.
 - **Low-latency path**: Android defaults to `--fps 0` (no software pacing, avoiding 60 Hz frames dropped at the 16.67 ms boundary); the Android video socket uses a 256 KiB buffered reader and a single-scan NAL length conversion; WebSocket video frames are written with vectored I/O (no per-frame payload copy), and loopback links enable quick ACK.
 - **iOS input**: HID injection; back = left-edge gesture, recents = double-click Home, wheel = short swipe gesture; hvcC is re-parsed only on parameter-set frames.
 - **Developer Mode**: `src/devmode.rs` queries/triggers via Apple's AMFI service; fixes an `early eof` caused by reusing the connection (opens a fresh AMFI connection per request).
@@ -353,8 +368,11 @@ phonebeam/
 │  ├─ cli.js                 npm `phonebeam` entry: outer multi-device menu + forwarding to the native binary
 │  ├─ index.js               startPhoneBeam / listPhoneDevices / resolveExe
 │  ├─ index.d.ts             TypeScript types
+│  ├─ embed.js               Browser <phone-beam> bundle (byte-identical to dist/embed.js)
+│  ├─ embed.d.ts             <phone-beam> / PhoneBeamElement type declarations
 │  └─ bin/                   Native binary placed at npm pack time (gitignored)
-├─ scripts/prepack.js        npm prepack: copies target/release binary into npm/bin
+├─ examples/host-integration/ Real host example (`<phone-beam>` + `?embed=1` iframe + integration/troubleshooting guide)
+├─ scripts/prepack.js        npm prepack: copies target/release binary into npm/bin and syncs embed.js
 ├─ resources/third_party/    Third-party Android capture component (license and SHA256 checksums kept in original directory layout)
 └─ vendor/                   Local protocol implementation (GPL-3.0-only)
 ```
@@ -367,7 +385,9 @@ Verified (Windows 11 + OnePlus 6 / iPhone 13):
 - Android device: `phonebeam` auto-detects and opens one standalone window (443×805, centered clear of the taskbar) — dark ambient backdrop, rounded phone frame with even margins, and a 42px-wide frosted-glass pill capsule floating inside the window on the right (vertically centered, never covering the picture); all 15 Android buttons fit without a scrollbar; Playwright verified the text input bar does not overlap the capsule; WebCodecs hardware AVC decode works.
 - Multi-device: with Android and iPhone connected, bare `phonebeam` lets the outer Node CLI list both and wait for input; entering `2` selects the iPhone and opens the standalone windows; running the Rust core directly with multiple devices prints the device table and exits with code 2 without reading stdin.
 - iOS device (iPhone 13, iOS 27.0): HEVC `hvc1.1.C0000006…` 1170×2532 decodes; the standalone window automatically switches to iOS control-bar buttons (soft keyboard / wake / paste; mute / rotate / notifications / quick settings hidden); volume, text input, and PNG screenshot download all succeed; idle ~20 fps (standby cadence, UI shows "still"), continuous horizontal swipes measured 49–57 decoded fps (mean 50); earlier direct-WS steady 59–61 fps.
-- Embedding: `?embed=1` and the `<phone-beam>` custom element (including the legacy `<phone-bridge>` alias) both decode video in Chromium; `startPhoneBeam` / the packed CLI were tested in a temporary project.
+- Embedding: `?embed=1` and the `<phone-beam>` custom element (including the legacy `<phone-bridge>` alias) decode video in Chromium; `startPhoneBeam` / the packed CLI were tested in a temporary project; importing the npm package's `phonebeam/embed.js` via an import map streams frames and lazy-loads `/ai.js`.
+- Embedding display fix (2026-12-18): fixed the component's default height collapse (`contain:strict` with no default ratio made hosts see only a black strip), empty `document.currentScript` under `<script type="module">`/bundled scripts (broke WS derivation and `createAI`), wrong `/assets/ws` inference when a host self-hosts `embed.js`, and silent retry loops when CSP `connect-src` blocks WebSocket. Regression: Node 266/266, Rust 44/44, API 29/29, embed 14/14, standalone app 19/19, real-host E2E 24/24 (1440×960 and 480×900 narrow), npm-package-form E2E 5/5, Android §15 7/7 + slow-gateway 7/7, iPhone §15 16/16; decoding also works in Chrome without the autoplay flag (`decoded>0`).
+- Real-model regression (2026-12-18, local test gateway; test config and keys are not committed): Android standalone 7/7 and embedded 8/8; iPhone standalone 4/4 and embedded 5/5 (real phone screenshots + real model multi-step: vision `find_tap` → `key back` → `done`, no denied steps). Note: the requested local-gateway model kept returning HTTP 502 (upstream did not stream OpenAI SSE), so vision/multi-step acceptance on that model could not be completed; the device runs above used another working real vision model on the same gateway.
 
 Known limits:
 
