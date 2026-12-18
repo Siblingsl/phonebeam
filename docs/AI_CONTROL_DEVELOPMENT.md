@@ -1437,8 +1437,20 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 
 ### 18.2 全量回归（2026-12-18）
 
-- Node：`npm test` **266/266**；Rust：`cargo test --release` **44/44**。
+- Node：`npm test` **267/267**；Rust：`cargo test --release` **44/44**。
 - E2E：API **29/29**、内嵌 **14/14**、独立版 **19/19**、真实宿主嵌入 **24/24**（1440×960 + 480×900 窄屏）、npm 包形态 **5/5**、Android §15 **7/7**、Android 慢网关 **7/7**、iPhone §15 **16/16**。
-- 真机真实模型（本地网关）：Android 独立版 **7/7**、Android 内嵌版 **8/8**、iPhone 独立版 **4/4**、iPhone 内嵌版 **5/5**（vision `find_tap` → `key back` → `done`，无 denied）。
-- 阻塞说明：用户点名的本地网关模型经网关的 `/chat/completions` 持续返回 HTTP 502（网关拿到上游模型列表而非 SSE 流），无法验证该模型多模态及完成真机多步；改用同一网关可用的另一真实视觉模型（真实手机截图可准确识别）完成上述真机回归。未修改用户网关配置，未将任何本地测试配置或密钥写入仓库与文档。
-- 前端 dist：合计 **153,071 B**（index 40,396 B、embed 15,001 B、AI JS 97,674 B / gzip 33,168 B）；release 二进制 3,258,368 B。
+- 前端 dist：合计 **153,465 B**（index 40,396 B、embed 15,001 B、AI JS 98,068 B / gzip 33,311 B）；release 二进制 3,258,368 B。
+
+### 18.3 `gpt/auto` 真实模型复测（2026-12-18，仅使用该模型）
+
+按用户明确要求，本轮只使用本地测试网关的 `gpt/auto`，不复用此前 `runcomputer/...` 502，也不使用任何替代模型；本地测试配置与密钥不写入仓库/文档。
+
+1. **直连探测**：`GET /v1/models` 200 且含 `gpt/auto`；`POST /v1/chat/completions`（OpenAI Chat Completions，`stream:true`）HTTP 200 `text/event-stream`，流式输出“串联成功”（首次约 3.9s）；`image_url` 真实手机截图请求 200（首次冷启动约 132s，预热后 0.35–2.8s），能正确识别 Android 设置首页并返回坐标。
+2. **修复网关输出包装兼容**：`gpt/auto` 视觉回复形如 `<escape>{"x":0.287,"y":0.357}</escape>`，旧 `parseVisionPoint` 严格 `JSON.parse` 导致返回 `null`（`find_tap` 无坐标）。现新增平衡 JSON 对象提取，可兼容 `<escape>` 标签、Markdown 代码块与前后说明文字，并显式拒绝 `null`/缺失坐标；补齐单测后全量 **267/267** 通过。
+3. **真机真实模型结果（均为 `gpt/auto`，真实截图 + 真实多步，无 denied）**：
+   - Android 独立版：**7/7**，19.3s（`find_tap "显示"` android-ui → confirm → SubSettings → `key back` → `done`）。一次中间重跑因设备点击未落下触发 `repeat-guard`（4/7），再次重跑恢复 7/7；属于设备瞬时点击抖动，非模型/网关错误。
+   - Android 内嵌版：**8/8**，59.7s（跨源 `<phone-beam>` 流 + `createAI()`，`android-ui` 定位、confirm→back→done；模型重复一轮动作后完成）。
+   - iPhone 独立版：**4/4**，36.1s（vision `find_tap "蓝牙"` 命中并进入蓝牙页 → `key back` → `done`）。
+   - iPhone 内嵌版：**5/5**，90.5s（6 轮：首击未跳转后模型重试 `x=0.5,y=0.58` 进入蓝牙页 → back → 再次 find_tap 蓝牙 → back → done，无 denied）。
+4. **iPhone 前置改稳**：原 `prepSettings()` 依赖 Spotlight 首条 Siri 建议（易被最近应用/推荐变化污染），现改为 Home → 连续左滑至 App 资源库 → 点击“工具”分组齿轮进入设置，真机复测稳定。
+5. **未修改用户网关配置**；未将任何本地测试配置/密钥写入仓库与文档。
