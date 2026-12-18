@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Device Console · 嵌入 PhoneBeam 示例</title>
+<style>
+  :root { --bg:#f4f6f9; --card:#fff; --ink:#17212b; --muted:#64748b; --line:#e2e8f0; --accent:#2563eb; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+  .topbar { height: 56px; display: flex; align-items: center; gap: 28px; padding: 0 22px; background: #0f172a; color: #fff; }
+  .brand { font-weight: 700; letter-spacing: .2px; white-space: nowrap; }
+  .brand span { color: #60a5fa; }
+  .nav { display: flex; gap: 18px; color: #cbd5e1; font-size: 13px; }
+  .nav b { color: #fff; font-weight: 600; }
+  .avatar { margin-left: auto; width: 30px; height: 30px; border-radius: 50%; background: #334155; display: grid; place-items: center; font-size: 12px; }
+  .shell { display: flex; min-height: calc(100vh - 56px); }
+  .sidebar { width: 208px; flex: none; padding: 18px 12px; background: #fff; border-right: 1px solid var(--line); }
+  .side-title { margin: 0 10px 10px; color: #94a3b8; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .side-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin: 2px 0; border-radius: 8px; color: #475569; font-size: 13px; }
+  .side-item.active { background: #eff6ff; color: var(--accent); font-weight: 600; }
+  .main { flex: 1; min-width: 0; padding: 22px 26px 28px; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .page-head h1 { margin: 0; font-size: 20px; line-height: 1.2; }
+  .page-head p { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; background: #ecfdf5; color: #047857; font-size: 12px; white-space: nowrap; }
+  .badge i { width: 7px; height: 7px; border-radius: 50%; background: #10b981; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04); min-width: 0; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .card-head h2 { margin: 0; font-size: 14px; }
+  .card-head code { color: var(--muted); font: 11px/1.4 ui-monospace, Consolas, monospace; }
+  /* 关键：给嵌入内容一个确定的高度（或 aspect-ratio），不要依赖 auto 高度 + height:100%。 */
+  .phone-viewport { width: 100%; height: clamp(420px, calc(100vh - 290px), 620px); border-radius: 12px; background: #0b0d10; overflow: hidden; }
+  .phone-viewport phone-beam { display: block; width: 100%; height: 100%; }
+  .phone-viewport iframe { display: block; width: 100%; height: 100%; border: 0; }
+  .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; color: var(--muted); font-size: 12px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; display: inline-block; margin-right: 6px; vertical-align: 1px; }
+  .dot.ok { background: #10b981; }
+  .dot.bad { background: #ef4444; }
+  @media (max-width: 860px) {
+    .sidebar { display: none; }
+    .main { padding: 16px 14px 22px; }
+    .grid { grid-template-columns: 1fr; }
+    .page-head { align-items: flex-start; flex-direction: column; gap: 8px; }
+    .phone-viewport { width: min(100%, 320px); height: clamp(360px, 58vh, 540px); margin: 0 auto; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Device<span>Console</span></div>
+  <nav class="nav"><b>设备管理</b><span>自动化任务</span><span>截图记录</span><span>设置</span></nav>
+  <div class="avatar">OP</div>
+</header>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="side-title">Workspace</div>
+    <div class="side-item active">▸ 已连接设备</div>
+    <div class="side-item">▸ 测试任务</div>
+    <div class="side-item">▸ 日志中心</div>
+    <div class="side-item">▸ 团队设置</div>
+  </aside>
+  <main class="main">
+    <div class="page-head">
+      <div>
+        <h1>设备预览</h1>
+        <p>宿主项目跨域嵌入 PhoneBeam：Web Component 与 iframe 两种方式，只显示实时手机画面。</p>
+      </div>
+      <span class="badge"><i></i>本地 USB 连接</span>
+    </div>
+    <div class="grid">
+      <section class="card">
+        <div class="card-head">
+          <h2>Web Component</h2>
+          <code>&lt;phone-beam&gt;</code>
+        </div>
+        <div class="phone-viewport">
+          <!-- 把 18099 换成 phonebeam 输出的 port；若脚本由宿主项目自行托管/打包，ws 属性是必需的。 -->
+          <phone-beam id="pb" ws="ws://127.0.0.1:18099/ws"></phone-beam>
+        </div>
+        <div class="card-foot">
+          <span><i id="pb-dot" class="dot"></i><span id="pb-state">连接中…</span></span>
+          <span id="pb-stats">等待画面</span>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <h2>iframe 纯画面</h2>
+          <code>?embed=1</code>
+        </div>
+        <div class="phone-viewport">
+          <iframe id="embed-frame" src="http://127.0.0.1:18099/?embed=1" title="PhoneBeam 实时画面"></iframe>
+        </div>
+        <div class="card-foot">
+          <span>无页头 / 底栏 / 控制栏 / AI 面板</span>
+          <span>点击画面可直接触控</span>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="http://127.0.0.1:18099/embed.js"></script>
+<script>
+  const pb = document.getElementById('pb');
+  const dot = document.getElementById('pb-dot');
+  const stateEl = document.getElementById('pb-state');
+  const statsEl = document.getElementById('pb-stats');
+  function render() {
+    const st = pb.status;
+    const ok = !!(st && st.ready && st.state === 'streaming');
+    dot.className = 'dot ' + (ok ? 'ok' : st && st.error ? 'bad' : '');
+    stateEl.textContent = ok ? '实时画面已连接' : (st && st.state === 'connecting' ? '连接中…' : st && st.state);
+    if (ok) statsEl.textContent = pb.canvas.width + '×' + pb.canvas.height + ' · ' + (st.idle ? '静止' : st.fps + ' fps');
+  }
+  pb.addEventListener('ready', render);
+  pb.addEventListener('error', render);
+  setInterval(render, 500);
+</script>
+</body>
+</html>
