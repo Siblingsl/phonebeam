@@ -1,6 +1,6 @@
 # PhoneBeam
 
-> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single ~3.0 MB Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. Frontend assets are minified into `src/web/dist` (150.6 KB total; AI JS 97.2 KB uncompressed / 33.0 KB gzip) and embedded at build time. No cloud service is involved.
+> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single ~3.0 MB Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. Frontend assets are minified into `src/web/dist` (153.1 KB total; AI JS 97.7 KB uncompressed / 33.2 KB gzip) and embedded at build time. No cloud service is involved.
 
 - Repository: https://github.com/Siblingsl/phonebeam
 - npm package: https://www.npmjs.com/package/phonebeam
@@ -48,13 +48,19 @@ cargo install --path .
 <phone-beam style="width:360px;height:760px"></phone-beam>
 ```
 
+- Default host size is `width:min(100%,420px); aspect-ratio:9/19.5; max-height:100vh`; do not put it in a `height:0` / `overflow:hidden` / `display:none` container.
+- For `<script type="module">`, bundled apps, or a self-hosted/copied `embed.js`, set `ws="ws://127.0.0.1:PORT/ws"` explicitly (also accepts script `data-ws` or `window.PHONEBEAM_WS`); otherwise the derived `/ws` may target the host app's own server.
+- Host CSP must allow `ws://127.0.0.1:PORT` in `connect-src` (and the embed script / `/ai.js` origin in `script-src`); blocked connections now show a concrete error overlay and emit `error`.
+- npm package exports `phonebeam/embed.js` (alias `phonebeam/embed`, types in `npm/embed.d.ts`), byte-identical to `dist/embed.js`.
+- Cross-origin WebSocket is not Origin-restricted; decoding uses WebCodecs + canvas and needs no autoplay permission.
+
 ### iframe / webview
 
 ```html
 <iframe src="http://127.0.0.1:PORT/?embed=1" style="width:360px;height:760px;border:0"></iframe>
 ```
 
-`?embed=1` shows the picture only — no header, footer, or control bar.
+`?embed=1` shows the picture only — no header, footer, or control bar; it never loads `/ai.js` unless the host calls `createAI()`. Always give the iframe an explicit `height` or `aspect-ratio` (browser default is 150px). A real host example lives in `examples/host-integration/`.
 
 ### Electron / Node
 
