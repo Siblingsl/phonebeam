@@ -7,10 +7,12 @@
 
 mod android;
 mod codec;
+mod desktop;
 mod devmode;
 mod ios;
 mod server;
 mod session;
+mod window;
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -24,11 +26,12 @@ use crate::session::{DeviceEntry, Hub};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The standalone window is sized to the device aspect ratio with no inner framing:
-/// the picture fills the whole content area and the 2-row dock floats over its bottom edge.
+/// the picture fills the whole content area and the dock floats over its bottom edge.
 const FRAME_PAD_X: u32 = 0;
 const FRAME_PAD_Y: u32 = 0;
-/// Chromium outer-frame overhead (window border + title bar).
-const CHROME_FRAME_X: u32 = 16;
+/// No native frame at all: the page draws its own title bar inside the window
+/// (see `window::attach`), so only the in-page title bar height is reserved.
+const CHROME_FRAME_X: u32 = 0;
 const CHROME_FRAME_Y: u32 = 36;
 
 fn usage() -> &'static str {
@@ -450,7 +453,7 @@ async fn cmd_stream(platform: &str, o: Opts) -> i32 {
                 if o.window {
                     let cfg = hub.current_config();
                     let (w, h, rot) = cfg.as_ref().map(|c| (c.width, c.height, c.rotation)).unwrap_or((9, 16, 0));
-                    open_window(&url, port, w, h, rot);
+                    open_window(&url, port, w, h, rot, &device_name);
                 } else if o.open {
                     open_browser(&url);
                 }
@@ -627,21 +630,46 @@ fn work_area() -> (i32, i32, u32, u32) {
 
 /// Opens one edge-to-edge standalone window: the phone picture fills the whole content area at
 /// its native aspect ratio (an ambient blurred copy fills any leftover space, never flat black),
-/// with a 2-row frosted control dock floating over the bottom of the picture (Chrome/Edge app
-/// mode, no address bar/tabs). Falls back to the default browser.
-fn open_window(url: &str, port: u16, w: u32, h: u32, rotation: u32) {
+/// with a page-drawn title bar on top and a collapsible control dock floating over the picture
+/// (Chrome/Edge app mode; the OS caption is removed by `window::attach`). Falls back to the
+/// default browser when no Chromium build is available.
+fn open_window(url: &str, port: u16, w: u32, h: u32, rotation: u32, device: &str) {
     let main_url = format!("{url}?app=1");
     let (mut dw, mut dh) = (w.max(1) as f64, h.max(1) as f64);
     if rotation % 180 != 0 {
         std::mem::swap(&mut dw, &mut dh);
     }
     let (wx, wy, sw, sh) = work_area();
-    let win_h = sh.saturating_sub(12).min(960).max(420);
-    let phone_h = win_h.saturating_sub(FRAME_PAD_Y + CHROME_FRAME_Y).max(320) as f64;
-    let phone_w = (phone_h * (dw / dh)).round().clamp(180.0, 900.0) as u32;
-    let win_w = phone_w + FRAME_PAD_X + CHROME_FRAME_X;
-    let main_x = wx + (sw.saturating_sub(win_w) / 2) as i32;
-    let main_y = wy + (sh.saturating_sub(win_h) / 2) as i32;
+    let mut win_h = sh.saturating_sub(12).min(960).max(420) as i32;
+    let phone_h = win_h.saturating_sub((FRAME_PAD_Y + CHROME_FRAME_Y) as i32).max(320) as f64;
+    let phone_w = (phone_h * (dw / dh)).round().clamp(180.0, 900.0) as i32;
+    let mut win_w = phone_w + (FRAME_PAD_X + CHROME_FRAME_X) as i32;
+    let mut main_x = wx + ((sw as i32).saturating_sub(win_w) / 2);
+    let mut main_y = wy + ((sh as i32).saturating_sub(win_h) / 2);
+    // Restore the remembered geometry (Settings → 记住窗口位置与大小) when enabled.
+    window::apply_saved_rect(&mut main_x, &mut main_y, &mut win_w, &mut win_h);
+    let win_w = win_w.max(320) as u32;
+    let win_h = win_h.max(400) as u32;
+    // Preferred shell: our own frameless window hosting WebView2. Nothing is painted beside or
+    // above the page (no OS caption, no browser-drawn app title bar), the page's own title bar is
+    // the only one, and `/window/*` acts directly on our HWND.
+    let data_dir = profile_dir(port).join("webview2");
+    let _ = std::fs::create_dir_all(&data_dir);
+    if let Some(hwnd) = desktop::open(
+        main_url.clone(),
+        port,
+        device.to_string(),
+        main_x,
+        main_y,
+        win_w,
+        win_h,
+        data_dir,
+    ) {
+        log::info!("standalone window: native shell hwnd={hwnd} {win_w}x{win_h}");
+        return;
+    }
+    // Fallback: Chromium `--app` window with the frame stripped from the outside (used when the
+    // WebView2 runtime is unavailable).
     // A dedicated profile makes the new browser process honour --window-size/--window-position
     // (an already running browser would ignore them) and keeps the window free of user tabs.
     cleanup_stale_profiles(port);
@@ -658,6 +686,9 @@ fn open_window(url: &str, port: u16, w: u32, h: u32, rotation: u32) {
         #[cfg(not(windows))]
         let present = exe.is_file() || exe.components().count() == 1;
         if present && spawn_app(&exe, &main_url, win_w, win_h, main_x, main_y, &profile) {
+            // Hand the window over to the page: strip the OS caption, round the corners and
+            // start watching for always-on-top / remembered geometry.
+            window::attach(port, device.to_string());
             return;
         }
     }
