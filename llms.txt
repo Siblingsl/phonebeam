@@ -1,6 +1,6 @@
 # PhoneBeam
 
-> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single ~3.0 MB Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. Frontend assets are minified into `src/web/dist` (153.1 KB total; AI JS 97.7 KB uncompressed / 33.2 KB gzip) and embedded at build time. No cloud service is involved.
+> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single ~3.0 MB Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. Frontend assets are minified into `src/web/dist` (153.5 KB total; AI JS 98.1 KB uncompressed / 33.3 KB gzip) and embedded at build time. No cloud service is involved.
 
 - Repository: https://github.com/Siblingsl/phonebeam
 - npm package: https://www.npmjs.com/package/phonebeam
