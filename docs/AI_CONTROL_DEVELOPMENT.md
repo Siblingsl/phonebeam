@@ -1454,3 +1454,44 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
    - iPhone 内嵌版：**5/5**，90.5s（6 轮：首击未跳转后模型重试 `x=0.5,y=0.58` 进入蓝牙页 → back → 再次 find_tap 蓝牙 → back → done，无 denied）。
 4. **iPhone 前置改稳**：原 `prepSettings()` 依赖 Spotlight 首条 Siri 建议（易被最近应用/推荐变化污染），现改为 Home → 连续左滑至 App 资源库 → 点击“工具”分组齿轮进入设置，真机复测稳定。
 5. **未修改用户网关配置**；未将任何本地测试配置/密钥写入仓库与文档。
+
+## 19. 2026-12-18 独立版 `?app=1` UI 重设计验收（无黑边铺满 + 底部两行悬浮工具栏 + 层级避让）
+
+### 19.1 设计变更
+
+用户否定了旧版“深色氛围底 + 圆角画面框 + 窗内右侧竖向胶囊 / 预留底部空间”的方案，本轮只改独立版 `?app=1`，`?embed=1` 纯画面保持不变。
+
+1. **窗口按设备宽高比自适应、画面铺满**：`src/main.rs` 中 `FRAME_PAD_X = 0`、`FRAME_PAD_Y = 0`；`open_window` 计算 `win_h = sh.saturating_sub(12).min(960).max(420)`、`phone_h = win_h - CHROME_FRAME_Y(36)`、`phone_w = round(phone_h × dw/dh)`、`win_w = phone_w + CHROME_FRAME_X(16)`，不再为右侧胶囊或上下 padding 预留宽度/高度。
+2. **彻底移除黑边/黑底留白**：`?app=1` 下 `main#stage` 改为 `position:fixed; inset:0; padding:0`，空状态背景为深色径向渐变 `radial-gradient(120% 90% at 50% 0%, #1b222b, #10151b 66%)`。新增 `<canvas id="ambient" width="160" height="90">`：只把当前手机帧中心裁剪 160×90 后经 `blur(30px) saturate(1.25) brightness(.48)` 铺满“超出设备比例的浏览器视口”多出的区域（不是纯黑/灰底）；首帧前 `.ready` 未加时 `#ambient` opacity 为 0，`html.app:not(.has-frame) canvas#screen { visibility:hidden }`，空状态不出现黑色占位画布。
+3. **删除右侧竖向菜单栏，改为底部两行横向悬浮胶囊**：`html.app #side` 由右侧竖向胶囊改为 `position:absolute; left:50%; bottom:var(--toolbar-bottom); transform:translateX(-50%)`，`display:grid; grid-template-columns:repeat(8,1fr); grid-auto-rows:30px; gap:2px; width:min(272px, var(--toolbar-max)); padding:6px 8px; border-radius:18px; background:rgba(14,18,23,.56); border:1px solid rgba(255,255,255,.16); backdrop-filter:blur(18px) saturate(140%)`；`.sep{display:none}`。原 30×30、圆角 9px 图标按钮及 hover/active 质感保留。Android 16 项 = 2 行×8；iOS 15 项 = 8+7。无设备空状态通过 `body:not([data-platform="ios"]) .only-ios{display:none!important}` 默认按 16 个 Android 按钮排成两行，避免 19 个按钮变三行。
+4. **避让层级不重叠**：`layout()` 用 `scale = min(boxW/dw, boxH/dh)` 铺满并忽略未就绪的 16×9 占位画布，按 `visH = round(dh×scale)` 计算 `topGap = (stage.clientHeight - visH)/2`，写入 `--toolbar-bottom: max(12px, topGap + 14px)` 与 `--toolbar-max: max(120px, visW - 16px)` 后调用 `syncDock()`。`syncDock()` 从 `sideBottom + sideH + 10` 起，依次为 `--textbar-bottom`、`--panel-bottom`、`--confirm-bottom` 赋值（每层高度 + 8px 向上堆叠），监听 `#ai-panel` / `#ai-confirm` 的 class 变化、`#textbar` 的 `hidden` 属性与 `ResizeObserver`（textbar/panel/confirm/side）。`#ai-panel`、`#ai-confirm`、`.textbar` 均为 `left:50%; transform:translateX(-50%)` 的居中磨砂浮层，宽度分别 `min(620px / 560px, calc(100% - 24px))`。
+5. **嵌入版隔离**：`html.embed` 规则继续强制隐藏 header/footer/#side 与全部 AI DOM，`#ambient` 默认 `display:none`；embed 只加 `min embed` 类、不加 `app` 类，绝无控制栏 / AI UI。
+
+涉及文件：`src/web/index.html`、`src/main.rs`、`src/web/dist/index.html`（`node scripts/minify-web.mjs` 重建）、新增 `tests/app-layout.test.mjs`（7 项静态断言）。`src/web/embed.js` / `src/web/dist/embed.js` / `npm/embed.js` 未改动（15,001 B，字节一致）。
+
+### 19.2 新构建截图验收（全部来自重设计后的新构建）
+
+截图目录 `temp/pb-redesign-final-shots`，入库路径 `docs/screenshots/`（全部为新版）：
+
+- Android 主窗口 1440×960：`standalone-android-main-1440x960.png` — 设备画面 `screen{x:493,y:0,w:454,h:960}` 满高；工具栏 `side{x:584,y:870,w:272,h:76,bottom:946}`，8 列网格，16 个可见按钮两行；右侧无竖向栏、无上下黑边，超宽视口由实时模糊帧 ambient 填充。
+- 原生 `--app` 窗口：`standalone-native-window.png` — 380×804 logical（125% DPR），实际内容 `366×768`，画面 `363×768` 满高，Dock `272×75.6`（`y=678.4`），标题栏 `ONEPLUS A6000 · PhoneBeam`，仅角落 1–3px ambient，无右侧栏、无黑边。
+- 窄屏 390×844：`standalone-android-narrow-390x844.png` — `screen{x:0,y:10,w:390,h:825}` 满宽，上下各 10px 为实时 ambient；工具栏 `side{x:59,y:744,w:272,h:76,bottom:820}`（`topGap=10` → `toolbar-bottom=24`）。
+- AI 面板：`standalone-ai-panel-1440x960.png` — `panel{x:410,y:770,w:620,h:90,bottom:860}`，工具栏顶 870，间距 10px，不重叠。
+- 真实 `gpt/auto` 确认条：`standalone-ai-confirm-1440x960.png` — 在 Android 设置页以 `gpt/auto` 触发“点击显示”，`CONFIRM_SHOWN true`，summary `tap 0.20, 0.53`，count `30s`；`confirm{x:440..1000,y:716..762}`，面板 `770..860`，工具栏 `870..946`，逐层不重叠。
+- 文本输入条：`standalone-text-input-1440x960.png` — `textbar{x:440,y:813,w:560,h:47,bottom:860}`，value `Hello PhoneBeam`。
+- 全栈避让：`standalone-stacked-1440x960.png` — textbar `y813..860`、panel `715..805`、confirm `661..707`、toolbar `870..946`，四者零重叠。
+- 无设备空状态：`standalone-empty-1440x960.png`、`standalone-empty-narrow-390x844.png` — CDP 注入离线 WebSocket stub 后打开 `?app=1`：overlay“连接断开，正在重连…”，`ambientCls=""`、opacity 0，`side` 272×76 两行，stage 全屏渐变；两种尺寸均无黑边/黑块。
+- iOS 布局预览（**非真机**）：`standalone-ios-layout-preview-1440x960.png`、`standalone-ios-layout-preview-narrow-390x844.png` — iPhone 本轮 USB 离线（`phonebeam list` 显示 `ios (none)`，`Get-PnpDevice` 无 Apple/iPhone，旧 18098 服务不可用），因此没有复用旧版 iPhone 真机截图，只在 Android 当前新构建页面把 `body.dataset.platform` 设为 `ios`，验证 15 个可见按钮、8 列网格 8+7 布局，画面仍为 Android 帧；文档已明确标注“非真机”，待 iPhone 重新接入后再补真机新版截图。
+
+### 19.3 回归、FPS 与体积（新构建）
+
+- 单测：`npm test` **274/274**（原 267 + `tests/app-layout.test.mjs` 7 项）；`cargo test --release` **44/44**。
+- 构建：`cargo build --release` 成功并用新二进制重启 Android 18099；`src/web/dist/index.html` 42,924 B（原 40,396 B）、embed 15,001 B、AI JS 98,068 B（gzip 33,311 B），dist 合计 155,993 B；release 二进制 3,262,464 B（原 3,258,368 B）。
+- E2E：API **29/29**、embed **14/14**、独立版 **19/19**、真实宿主嵌入 **24/24**（4 张嵌入版 `docs/screenshots/embed-*.png` 重新生成）、npm 包形态 **5/5**、Android §15 **7/7**、慢网关 **7/7**、真实 `gpt/auto` 独立版 **7/7**、真实 `gpt/auto` 内嵌版 **8/8**（真实截图 + 多步，无 denied；本地代理配置与密钥未入库）。
+- FPS（新构建 `?app=1`，精确 `decoded` 帧差分/`performance.now` 采样，每轮 10s，后台持续 `adb swipe`）：空闲 3 轮 `59.91 / 59.66 / 59.70 fps`（均值 **59.76**，SD 0.72–1.13）；AI fake+dry-run 持续运行 3 轮 `59.90 / 59.60 / 59.67 fps`（均值 **59.72**，相对空闲 -0.07%）。作为对照，重设计前 embed 路径基线空闲均值 59.68、AI 59.80；本轮 embed 代码未改。`fps` 采样脚本位于临时目录 `temp/pb-redesign-final-shots/fps-app.mjs`。
+- 空状态 / 窄屏 / 原生窗口 / 真实模型确认条均按 19.2 实测数据验证；无未通过的布局回归项。
+
+### 19.4 未完成项（如实记录）
+
+- **iPhone 真机新版截图未取得**：本轮复测时 iPhone USB 离线，无法启动 iOS 采集服务；iOS 按钮集合与 8+7 布局已通过新构建页面模拟 `platform=ios` 验证，但没有真机新版画面，不将旧图冒充新版。
+- **iPhone 新版 FPS 未复测**：同上；上一版 iOS 真机基线（55.70 / 56.17 fps，均值 55.94）保留为历史参考（§16.3 / §17.3）。
