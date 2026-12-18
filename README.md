@@ -19,7 +19,7 @@ PhoneBeam 把 Android / iOS 采集会话、本地 HTTP + WebSocket 服务、浏�
 - **一体化独立单窗口**：深色渐变氛围底上居中放置圆角手机画面框（14px 圆角、细描边、柔和阴影），上下左右留白一致；窗口内部右侧悬浮一条 40px 宽的扁平胶囊控制栏，垂直居中、不贴边、不遮挡画面。控制栏包含：
   主页 / 返回 / 多任务 / 音量 ±（长按连续）/ 静音 / 电源 / 旋转 / 通知栏 / 快捷设置 / 软键盘 / 唤醒 / 粘贴 / 文本输入 / 截图 PNG / 全屏 / 关键帧 / 会话信息。
 - **内嵌到任何项目**：`<script src="…/embed.js">` + `<phone-beam>` 两行接入，或一行 `iframe`，或 npm 包在 Electron/Node 主进程一行 `startPhoneBeam('ios')`。
-- **极致体积**：release 单文件约 **3.1 MB**（第 15 节 + 慢模型刷新最终本地构建 3,258,368 B；手写极简 HTTP/1.1 + WebSocket 服务，fat LTO + `opt-level="z"` + strip）；前端资源统一压缩到 `src/web/dist`，全部前端 153.1 KB、AI JS 97.7 KB（gzip 33.2 KB）。
+- **极致体积**：release 单文件约 **3.1 MB**（第 15 节 + 慢模型刷新最终本地构建 3,258,368 B；手写极简 HTTP/1.1 + WebSocket 服务，fat LTO + `opt-level="z"` + strip）；前端资源统一压缩到 `src/web/dist`，全部前端 153.5 KB、AI JS 98.1 KB（gzip 33.3 KB）。
 - **高帧率与低开销**：码流零转码直通，Chrome/Edge 硬件解码；Android 默认不设软件帧率上限（`--fps 0`，跟随设备刷新率，60 Hz 设备实测空闲 59.68 fps、AI 运行 59.80 fps，标准偏差约 0.6）；iOS 滑动实测约 56 fps，静止约 20 fps 属于系统待机节拍。独立窗口移除背景模糊与循环动画，AI 面板/确认条通过预留底部空间不遮挡画面。
 - **无需 Mac 开 iOS 开发者模式**：`phonebeam devmode reveal` 让 iPhone 的「开发者模式」开关显形，`enable` 请求开启并重启。
 
@@ -338,7 +338,7 @@ iPhone     ──USB───▶ DisplayService (HEVC) ───┘         ▲ 
 - **HTTP/WS 服务**：`src/server.rs` 为手写的极小实现（HTTP/1.1 解析、RFC6455 握手用内置 SHA-1、7/16/64 位帧长、掩码、分片、ping/pong/close，单帧上限 1 MB）。
 - **帧路径**：解码后的 AVCC/HVCC 样本只加 10 字节头，经 Hub 广播直写 TCP；`TCP_NODELAY` 开启，无转码、无重新封装。
 - **前端**：WebCodecs `VideoDecoder` + `optimizeForLatency`，`ctx.drawImage(frame, 0, 0)` 直接上屏；canvas 使用 `{ alpha: false, desynchronized: true }` 降低合成延迟。`?app=1` 为一体化独立窗口（氛围背景 + 圆角画面框 + 窗内悬浮胶囊控制栏），面板/确认条显示时动态为画面预留底部空间；控制栏与画面共用同一条 WebSocket，不增加额外连接或解码。帧率口径为“每秒解码帧数”，Android 静止 0 帧/解码 0 fps、iOS 静止约 20 fps 属于系统特性（并非卡顿），画面变化时两端均接近 60 fps。
-- **前端体积**：源文件保留在 `src/web/`（可读、Node 单测直接导入），`node scripts/minify-web.mjs` 用 esbuild 生成 `src/web/dist/` 并在 Rust 编译时内嵌；第 15 节 AI 模块 + 嵌入修复后 dist 合计 153,071 B（index 40,396 B、embed 15,001 B、AI JS 16 模块 97,674 B，AI JS gzip 33,168 B）。40 KiB 未压缩预算仍未达成（97,674 B；gzip 33,168 B 在 40 KiB 内），已在 §17.3 如实记录。
+- **前端体积**：源文件保留在 `src/web/`（可读、Node 单测直接导入），`node scripts/minify-web.mjs` 用 esbuild 生成 `src/web/dist/` 并在 Rust 编译时内嵌；第 15 节 AI 模块 + 嵌入修复 + 视觉 JSON 解析修复后 dist 合计 153,465 B（index 40,396 B、embed 15,001 B、AI JS 16 模块 98,068 B，AI JS gzip 33,311 B）。40 KiB 未压缩预算仍未达成（98,068 B；gzip 33,311 B 在 40 KiB 内），已在 §17.3 如实记录。
 - **低延迟链路**：Android 默认 `--fps 0` 关闭软件帧率节流，避免 60 Hz 帧在 16.67 ms 边界被误丢；Android 视频 socket 使用 256 KiB 缓冲读取，N 长度转换单次扫描直写；服务端 WebSocket 视频帧以 vectored 写入避免每帧复制帧体，并对本地回环连接启用快速 ACK。
 - **iOS 输入**：HID 注入，返回=左边缘手势、多任务=双击 Home、滚轮=短滑动手势；只在参数集帧重解析 hvcC。
 - **开发者模式**：`src/devmode.rs` 通过 Apple AMFI 服务查询/触发；修复了原实现复用连接导致 `early eof` 的问题（每次请求新建 AMFI 连接）。
@@ -387,8 +387,8 @@ phonebeam/
 - 多设备选择：同时连接 Android 与 iPhone 时执行无参数 `phonebeam`，外层 Node CLI 列出两台设备并等待输入；输入 `2` 成功选择 iPhone 并启动独立窗口；Rust 核心直接运行遇到多设备时打印设备表并以退出码 2 返回，不读 stdin。
 - iOS 真机（iPhone 13，iOS 27.0）：HEVC `hvc1.1.C0000006…` 1170×2532 解码正常；独立窗口自动切到 iOS 控制栏按钮（软键盘 / 唤醒 / 粘贴，隐藏静音 / 旋转 / 通知栏 / 快捷设置）；音量、文本输入、PNG 截图下载均无报错；静止约 20 fps（待机节拍，界面显示「静止」），连续横向滑动实测解码 49–57 fps（均值 50）；此前 WS 直连稳态 59–61 fps。
 - 内嵌：`?embed=1`、`<phone-beam>` 自定义元素（含旧标签 `<phone-bridge>` 兼容别名）在 Chromium 中均成功解码出画面；`startPhoneBeam` / CLI 安装包在临时项目中实测可用；npm 包 `phonebeam/embed.js` 经 import map 导入可流式渲染并懒加载 `/ai.js`。
-- 嵌入显示修复（2026-12-18）：修复组件默认高度塌陷（`contain:strict` + 无默认比例导致宿主只看到黑条）、`<script type="module">`/打包脚本 `document.currentScript` 为空导致无法推导 WS/`createAI` 地址、宿主自托管 `embed.js` 时错误推导 `/assets/ws`、CSP `connect-src` 拦截 WebSocket 时无提示等问题。回归：Node 266/266、Rust 44/44、API 29/29、内嵌 14/14、独立版 19/19、真实宿主 E2E 24/24（1440×960 与 480×900 窄屏）、npm 包形态 E2E 5/5、Android §15 7/7 + 慢网关 7/7、iPhone §15 16/16；无 autoplay 手势 Chrome 也可正常解码（`decoded>0`）。
-- 真实模型回归（2026-12-18，本地测试网关，配置与密钥不随仓库提交）：Android 独立版 7/7、内嵌版 8/8，iPhone 独立版 4/4、内嵌版 5/5（真实手机截图 + 真实模型多步：vision `find_tap` → `key back` → `done`，无 denied）。说明：点名的本地网关模型经网关持续返回 HTTP 502（上游未按 OpenAI SSE 流式返回），无法完成该模型的视觉与多步验收；上述真机结果改由同一网关可用的另一真实视觉模型完成。
+- 嵌入显示修复（2026-12-18）：修复组件默认高度塌陷（`contain:strict` + 无默认比例导致宿主只看到黑条）、`<script type="module">`/打包脚本 `document.currentScript` 为空导致无法推导 WS/`createAI` 地址、宿主自托管 `embed.js` 时错误推导 `/assets/ws`、CSP `connect-src` 拦截 WebSocket 时无提示等问题。回归：Node 267/267、Rust 44/44、API 29/29、内嵌 14/14、独立版 19/19、真实宿主 E2E 24/24（1440×960 与 480×900 窄屏）、npm 包形态 E2E 5/5、Android §15 7/7 + 慢网关 7/7、iPhone §15 16/16；无 autoplay 手势 Chrome 也可正常解码（`decoded>0`）。
+- 真实模型回归（2026-12-18，`gpt/auto`，本地测试网关，配置与密钥不随仓库提交）：先直连确认 OpenAI Chat Completions SSE 流式 200 与 `image_url` 视觉可用（真实手机截图坐标定位正确）；Android 独立版 **7/7**（19.3s）、内嵌版 **8/8**（59.7s），iPhone 独立版 **4/4**（36.1s）、内嵌版 **5/5**（90.5s），均为真实截图 + 真实模型多步，无 denied。期间发现网关会把视觉 JSON 包裹成 `<escape>{...}</escape>`，已增强 `parseVisionPoint` 提取平衡 JSON 对象并拒绝 `null` 坐标（新增单测；此前 `runcomputer/...` 的 502 未复用、不再作为验收依据）。
 
 已知边界：
 
