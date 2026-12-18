@@ -373,6 +373,14 @@ test('parseVisionPoint accepts free "point x y" text and rejects garbage', () =>
   assert.equal(parseVisionPoint(null), null);
 });
 
+test('parseVisionPoint salvages JSON coordinates wrapped in tags, fences or prose', () => {
+  const wrapped = parseVisionPoint('<escape>{"x":0.287,"y":0.357}</escape>');
+  assert.deepEqual(wrapped, { x: 0.287, y: 0.357, confidence: 0.86 });
+  const fenced = parseVisionPoint('Here is the point:\n```json\n{"x": 0.25, "y": 0.5}\n```');
+  assert.deepEqual(fenced, { x: 0.25, y: 0.5, confidence: 0.86 });
+  assert.equal(parseVisionPoint('<escape>{"x":null,"y":null}</escape>'), null);
+});
+
 // ---------------------------------------------------------------------------
 // Vision / Manina locators
 // ---------------------------------------------------------------------------
