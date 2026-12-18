@@ -36,7 +36,8 @@
   /* Embed mode: every AI DOM is forced hidden and /ai.js is never loaded. */
   html.embed #ai-btn, html.embed #ai-panel, html.embed #ai-confirm, html.embed #ai-privacy, html.embed #ai-settings { display:none !important; }
 
-  /* ---- standalone window (--window => ?app=1): framed picture + floating control capsule ---- */
+  /* ---- standalone window (--window => ?app=1): edge-to-edge ambient picture + floating 2-row dock ---- */
+  #ambient { display:none; }
   #side { display:none; }
   #side::-webkit-scrollbar { display:none; }
   #side button.icon { width:34px; height:34px; padding:0; flex:none; display:flex; align-items:center; justify-content:center; background:transparent; border:1px solid transparent; border-radius:9px; color:#cfd8e3; }
@@ -46,17 +47,20 @@
   #side svg, .textbar svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; }
 
   html.app header, html.app footer { display:none; }
-  html.app main#stage { position:fixed; inset:0; padding:12px 62px var(--dock-pad, 12px) 12px; background:radial-gradient(120% 90% at 50% 0%, #151b22 0%, #0b0d10 62%); }
-  html.app canvas#screen { border-radius:14px; background:#000; box-shadow:0 0 0 1px rgba(255,255,255,.07), 0 12px 32px rgba(0,0,0,.42); }
-  html.app .overlay { top:12px; left:12px; right:62px; bottom:var(--dock-pad, 12px); border-radius:14px; }
-  html.app .textbar { left:12px; right:62px; bottom:22px; width:auto; transform:none; }
-  html.app .modal { top:12px; left:12px; right:62px; bottom:12px; border-radius:14px; }
-  html.app .toast { left:calc((100% - 50px) / 2); }
-  html.app #side { position:absolute; right:10px; top:50%; transform:translateY(-50%); z-index:5; display:flex; flex-direction:column; align-items:center; gap:1px; width:40px; padding:5px 3px; background:rgba(18,22,27,.97); border:1px solid rgba(255,255,255,.08); border-radius:20px; box-shadow:0 8px 22px rgba(0,0,0,.38); max-height:calc(100% - 20px); overflow-y:auto; scrollbar-width:none; }
-  html.app #side button.icon { width:30px; height:30px; border-radius:9px; color:#b6c2ce; }
-  html.app #side button.icon:hover { background:rgba(255,255,255,.07); color:#fff; border-color:transparent; }
+  html.app body { background:#11161c; }
+  html.app main#stage { position:fixed; inset:0; padding:0; background:radial-gradient(120% 90% at 50% 0%, #1b222b 0%, #10151b 66%); }
+  html.app #ambient { display:block; position:absolute; inset:-28px; width:calc(100% + 56px); height:calc(100% + 56px); z-index:0; pointer-events:none; filter:blur(30px) saturate(1.25) brightness(.48); opacity:0; transition:opacity .25s ease; }
+  html.app #ambient.ready { opacity:.94; }
+  html.app canvas#screen { position:relative; z-index:1; border-radius:12px; background:transparent; box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 18px 46px rgba(0,0,0,.42); }
+  html.app:not(.has-frame) canvas#screen { visibility:hidden; }
+  html.app .overlay { inset:0; border-radius:0; background:rgba(12,17,22,.42); }
+  html.app .modal { inset:0; border-radius:0; }
+  html.app .toast { left:50%; }
+  html.app #side { position:absolute; left:50%; right:auto; top:auto; bottom:var(--toolbar-bottom, 14px); transform:translateX(-50%); z-index:5; display:grid; grid-template-columns:repeat(8, 1fr); grid-auto-rows:30px; gap:2px; width:min(272px, var(--toolbar-max, calc(100% - 16px))); max-width:none; max-height:none; padding:6px 8px; overflow:visible; background:rgba(14,18,23,.56); border:1px solid rgba(255,255,255,.16); border-radius:18px; box-shadow:0 10px 28px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.1); -webkit-backdrop-filter:blur(18px) saturate(140%); backdrop-filter:blur(18px) saturate(140%); }
+  html.app #side .sep { display:none; }
+  html.app #side button.icon { width:30px; height:30px; border-radius:9px; color:#d7e1ea; justify-self:center; }
+  html.app #side button.icon:hover { background:rgba(255,255,255,.14); color:#fff; border-color:transparent; }
   html.app #side button.icon:active, html.app #side button.icon.on { background:#2563eb; color:#fff; }
-  html.app #side .sep { width:16px; height:1px; margin:2px 0; background:rgba(255,255,255,.08); }
 
   /* ---- AI entry button (matches capsule icon style; no continuous animation when running) ---- */
   #ai-btn { position:relative; }
@@ -105,7 +109,7 @@
   #ai-settings .form-hint { color:var(--muted); font-size:11px; line-height:1.5; margin:6px 0 0; }
   #ai-settings .auto-consent { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:12px; }
   body[data-platform="ios"] .only-android { display:none !important; }
-  body[data-platform="android"] .only-ios { display:none !important; }
+  body:not([data-platform="ios"]) .only-ios { display:none !important; }
 
   .textbar { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); z-index:6; display:flex; align-items:center; gap:6px; width:min(400px, calc(100% - 28px)); padding:7px; background:rgba(20,24,29,.94); border:1px solid var(--line); border-radius:12px; backdrop-filter:blur(8px); }
   .modal { position:absolute; inset:0; z-index:8; display:flex; align-items:center; justify-content:center; padding:18px; background:rgba(0,0,0,.62); }
@@ -115,6 +119,12 @@
   .modal .close { padding:2px 8px; }
   .toast { position:absolute; left:50%; top:14px; transform:translateX(-50%); z-index:9; padding:6px 12px; background:rgba(20,24,29,.94); border:1px solid var(--line); border-radius:999px; color:var(--text); font-size:12px; pointer-events:none; opacity:0; transition:opacity .2s; }
   .toast.show { opacity:1; }
+
+  /* standalone stack: text bar / AI panel / confirm bar sit above the floating dock, never on top of each other */
+  html.app #ai-panel { left:50%; right:auto; bottom:var(--panel-bottom, 96px); width:min(620px, calc(100% - 24px)); max-width:none; margin:0; transform:translateX(-50%); background:rgba(15,19,24,.82); border-color:rgba(255,255,255,.14); -webkit-backdrop-filter:blur(18px) saturate(140%); backdrop-filter:blur(18px) saturate(140%); box-shadow:0 12px 32px rgba(0,0,0,.42); }
+  html.app #ai-confirm { left:50%; right:auto; bottom:var(--confirm-bottom, 96px); width:min(560px, calc(100% - 24px)); max-width:none; margin:0; transform:translateX(-50%); background:rgba(20,24,29,.86); -webkit-backdrop-filter:blur(18px) saturate(140%); backdrop-filter:blur(18px) saturate(140%); box-shadow:0 12px 32px rgba(0,0,0,.42); }
+  html.app .textbar { left:50%; right:auto; bottom:var(--textbar-bottom, 96px); width:min(560px, calc(100% - 24px)); background:rgba(15,19,24,.8); border-color:rgba(255,255,255,.14); -webkit-backdrop-filter:blur(18px) saturate(140%); backdrop-filter:blur(18px) saturate(140%); box-shadow:0 12px 32px rgba(0,0,0,.38); }
+  html.app #toast { top:14px; }
 </style>
 <script>
   (() => {
@@ -156,6 +166,7 @@
   <div id="stats">—</div>
 </header>
 <main id="stage">
+  <canvas id="ambient" width="160" height="90" aria-hidden="true"></canvas>
   <canvas id="screen" width="16" height="9"></canvas>
   <aside id="side" aria-label="设备控制">
     <button class="icon" data-key="home" title="主页"><svg><use href="#i-home"/></svg></button>
@@ -339,6 +350,8 @@
   const $ = (id) => document.getElementById(id);
   const canvas = $('screen');
   const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  const ambientCanvas = $('ambient');
+  const ambientCtx = ambientCanvas ? ambientCanvas.getContext('2d', { alpha: false }) : null;
   const overlay = $('overlay');
   const isApp = document.documentElement.classList.contains('app');
 
@@ -622,6 +635,18 @@
         resized = true;
       }
       ctx.drawImage(frame, 0, 0);
+      // Standalone ambient backdrop: a tiny center-cropped, GPU-blurred copy of the frame
+      // fills any leftover window area so the standalone window never shows a flat black void.
+      // Draw every other frame to keep the main decode path cheap.
+      if (isApp && ambientCtx && (state.decoded & 1) === 0) {
+        try {
+          const ar = ambientCanvas.width / ambientCanvas.height;
+          let cw = w, ch = Math.round(w / ar);
+          if (ch > h) { ch = h; cw = Math.round(h * ar); }
+          ambientCtx.drawImage(frame, Math.max(0, (w - cw) / 2), Math.max(0, (h - ch) / 2), cw, ch, 0, 0, ambientCanvas.width, ambientCanvas.height);
+          ambientCanvas.classList.add('ready');
+        } catch (_) {}
+      }
       state.decoded++;
       state.seq++;
       decFpsFrames++;
@@ -632,7 +657,7 @@
       }
       prevFrameAt = now;
       state.lastFrameAt = now;
-      if (!state.ready) { state.ready = true; showOverlay(''); }
+      if (!state.ready) { state.ready = true; document.documentElement.classList.add('has-frame'); showOverlay(''); }
       if (resized) layout();
     } finally {
       frame.close();
@@ -735,7 +760,10 @@
 
   // Fit the canvas into the stage and keep the picture upright for `state.rotation`.
   function layout() {
+    // Ignore the 16x9 placeholder canvas until the first real frame arrives; otherwise a resize
+    // in the empty state would anchor the dock to a fake landscape picture box.
     if (!canvas.width || !canvas.height) return;
+    if (!state.ready && canvas.width === 16 && canvas.height === 9) return;
     const stage = $('stage');
     const cs = getComputedStyle(stage);
     const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
@@ -750,6 +778,14 @@
     canvas.style.height = Math.max(1, Math.round(canvas.height * scale)) + 'px';
     canvas.style.transform = 'rotate(' + state.rotation + 'deg)';
     canvas.style.transformOrigin = 'center center';
+    if (isApp) {
+      const rootEl = document.documentElement;
+      const visW = Math.round(dw * scale), visH = Math.round(dh * scale);
+      const topGap = Math.max(0, Math.round((stage.clientHeight - visH) / 2));
+      rootEl.style.setProperty('--toolbar-bottom', Math.max(12, topGap + 14) + 'px');
+      rootEl.style.setProperty('--toolbar-max', Math.max(120, visW - 16) + 'px');
+      syncDock();
+    }
   }
 
   // Pointer (as shown on screen) → normalised picture coordinates (frame orientation).
@@ -959,37 +995,39 @@
 
   window.addEventListener('resize', layout);
 
-  // Standalone dock layout: reserve space below the picture whenever the AI panel or
-  // confirm bar is visible, so neither ever covers the phone screen.
+  // Standalone dock stack: the floating 2-row toolbar is anchored to the picture bottom;
+  // the text bar, AI panel and confirm bar are layered upward in that order with an 8px gap,
+  // so they never overlap each other or the toolbar, whatever combination is open.
   function syncDock() {
     const rootEl = document.documentElement;
     if (!rootEl.classList.contains('app')) return;
-    const panelEl = $('ai-panel'), confirmEl = $('ai-confirm');
+    const sideEl = $('side'), panelEl = $('ai-panel'), confirmEl = $('ai-confirm'), textbarEl = $('textbar');
+    const sideCS = sideEl ? getComputedStyle(sideEl) : null;
+    const sideBottom = Math.max(0, parseFloat(sideCS && sideCS.bottom) || 0);
+    const sideH = sideEl && sideCS && sideCS.display !== 'none' ? sideEl.offsetHeight : 0;
+    let y = sideBottom + sideH + 10;
+    const tOpen = !!(textbarEl && !textbarEl.hidden);
+    rootEl.style.setProperty('--textbar-bottom', y + 'px');
+    if (tOpen) y += textbarEl.offsetHeight + 8;
     const pOpen = !!(panelEl && panelEl.classList.contains('open'));
+    rootEl.style.setProperty('--panel-bottom', y + 'px');
+    if (pOpen) y += panelEl.offsetHeight + 8;
     const cOpen = !!(confirmEl && confirmEl.classList.contains('show'));
-    const pH = pOpen ? panelEl.offsetHeight : 0;
-    const cH = cOpen ? confirmEl.offsetHeight : 0;
-    let pad = 12;
-    if (pOpen) pad = Math.max(pad, 12 + pH + 12);
-    if (cOpen) {
-      const bottom = pOpen ? 12 + pH + 8 : 12;
-      rootEl.style.setProperty('--confirm-bottom', bottom + 'px');
-      pad = Math.max(pad, bottom + cH + 12);
-    } else {
-      rootEl.style.setProperty('--confirm-bottom', '12px');
-    }
-    rootEl.style.setProperty('--dock-pad', pad + 'px');
-    layout();
+    rootEl.style.setProperty('--confirm-bottom', y + 'px');
+    if (cOpen) y += confirmEl.offsetHeight + 8;
   }
   if (document.documentElement.classList.contains('app')) {
-    const panelEl = $('ai-panel'), confirmEl = $('ai-confirm');
+    const panelEl = $('ai-panel'), confirmEl = $('ai-confirm'), textbarEl = $('textbar'), sideEl = $('side');
     const dockObs = new MutationObserver(syncDock);
     if (panelEl) dockObs.observe(panelEl, { attributes: true, attributeFilter: ['class'] });
     if (confirmEl) dockObs.observe(confirmEl, { attributes: true, attributeFilter: ['class'] });
+    if (textbarEl) dockObs.observe(textbarEl, { attributes: true, attributeFilter: ['hidden'] });
     if (window.ResizeObserver) {
       const dockRo = new ResizeObserver(syncDock);
       if (panelEl) dockRo.observe(panelEl);
       if (confirmEl) dockRo.observe(confirmEl);
+      if (textbarEl) dockRo.observe(textbarEl);
+      if (sideEl) dockRo.observe(sideEl);
     }
     syncDock();
   }
