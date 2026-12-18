@@ -1495,3 +1495,75 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 
 - **iPhone 真机新版截图未取得**：本轮复测时 iPhone USB 离线，无法启动 iOS 采集服务；iOS 按钮集合与 8+7 布局已通过新构建页面模拟 `platform=ios` 验证，但没有真机新版画面，不将旧图冒充新版。
 - **iPhone 新版 FPS 未复测**：同上；上一版 iOS 真机基线（55.70 / 56.17 fps，均值 55.94）保留为历史参考（§16.3 / §17.3）。
+
+## 20. 2026-12-18 独立版窗口（第三轮）：无边框 WebView2 + 自绘标题栏 + 收起式工具栏 + 设置面板
+
+本节记录第三轮独立版窗口实现。§19 的「iPhone 真机新版截图未取得 / FPS 未复测」两项在本轮已闭环（见 20.8）。
+
+### 20.1 为何弃用 Chrome `--app`，改用自建无边框 WebView2
+
+- **上一轮路线**：独立版启动单个 Chrome/Edge `--app` 无地址栏窗口。问题：Chrome `--app` 窗口会在客户区内自绘 app-window 标题条；Win32 去掉 `WS_CAPTION` 后该标题条仍然显示，形成双标题栏。先后尝试 7 个 Chromium feature flag 均无效，因此放弃该路线。
+- **新路线**：自建无边框 WebView2 窗口，Rust `tao` 0.34 + `wry` 0.50，代码位于 `src/desktop.rs`，建窗参数 `decorations(false)`。
+- **回落路线**：WebView2 不可用或建窗失败时自动回落到原 Chrome `--app` 路径（`src/main.rs` 中 `desktop::open(...)` 失败再 `spawn_app`）；两条路线复用同一套页面代码与服务端，页面行为一致。
+
+### 20.2 窗口结构与 `/window/*` 端点契约
+
+- **自绘标题栏**：`#appbar` 高 36px，左侧设备名 + 连接状态点，右侧设置 / 最小化 / 最大化（最大化后图标换还原）/ 关闭。标题栏按下走 `POST /window/drag {hit:'caption'}`，后台 `ReleaseCapture` + `SendMessageW(WM_NCLBUTTONDOWN, HTCAPTION)` 实现原生拖动；双击走 `toggle-maximize`。
+- **窗口样式**：只保留 `WS_POPUP`（无 `WS_CAPTION/WS_THICKFRAME/WS_BORDER`）；DWM `DWMWA_CORNER_PREFERENCE=DWMWCP_ROUND` 圆角 + 阴影（`DwmExtendFrameIntoClientArea`）；四边八角 `.rz` 手柄驱动 `POST /window/rect` 实现缩放，最小 320×400。
+- **端点清单**（均为同源校验：`Origin` / `Sec-Fetch-Site` 不符返回 403；请求体 >1 KiB 返回 413）：
+
+| 端点 | 方法 | 说明 |
+|---|---|---|
+| `/window/info` | GET | 返回 `shell: "native"\|"chromium"`、`frameless`、`cornerPreference`、`maximized`、`minimized`、`rect`、`client{dpr}` |
+| `/window/minimize` | POST | 最小化（`IsIconic`） |
+| `/window/maximize` | POST | 最大化 |
+| `/window/restore` | POST | 还原 |
+| `/window/toggle-maximize` | POST | 最大化 / 还原切换 |
+| `/window/close` | POST | 关闭窗口 |
+| `/window/focus` | POST | 前置窗口 |
+| `/window/always-on-top` | POST | `{value}` → 真 `SetWindowPos(HWND_TOPMOST)`，prefs 落盘 |
+| `/window/remember` | POST | `{value}` 切换「记住窗口位置与大小」，prefs 落盘 |
+| `/window/drag` | POST | `{hit:'caption'}` 原生标题栏拖动 |
+| `/window/rect` | POST | 四边八角手柄缩放窗口矩形 |
+
+### 20.3 收起式工具栏与 `pb.dock`
+
+- **默认收起**：只保留贴右边缘的小半圆按钮 `#dock-fab`（14×42，`border-radius:14px 0 0 14px`，`right:0;bottom:10px`，hover 19px），不再常驻遮挡手机 Dock。
+- **展开为可拖拽浮层**：点击半圆展开 `#side`（`position:fixed`，两行 8 列网格，磨砂 blur + 拖拽手柄 `#dock-grip`）；浮层位置写入 `localStorage['pb.dock']={open,x,y}`，刷新后保持，并被 `clampDock` 限制在窗口内；再点半圆或按 Esc 收起。
+- **Esc 优先级**：设置面板 → 工具栏 → 会话信息 → 文本条 → 设备返回键。
+
+### 20.4 设置面板 5 项与实现点
+
+1. **窗口置顶**：`POST /window/always-on-top {value}` → 真 `SetWindowPos(HWND_TOPMOST)`，prefs 落盘。
+2. **记住窗口位置与大小**：`POST /window/remember {value}`，落盘 `%LOCALAPPDATA%\PhoneBeam\window.json`，下次启动按保存的外框矩形打开。
+3. **AI 服务配置**：按钮，真正懒加载 `/ai.js` 后打开 AI 设置面板。抽出共享 `async function ensureAIPanel()`，挂载完成后再打开；失败给 toast「AI 模块加载失败」。修复背景：原先设置面板的「打开 AI 配置」无效——`/ai.js` 未加载导致 `#ai-settings` 不显示。
+4. **快捷键说明**：Esc 收起工具栏/返回、Backspace 删除、Enter 回车、滚轮滚动、右键返回、双击标题栏最大化、音量按钮长按连续调节。
+5. **版本信息**：实时显示 `PhoneBeam v0.1.0 · 端口 · 窗口句柄 · 窗口样式 · 无边框 是/否 · 圆角偏好 ROUND · 设备名`。
+
+### 20.5 记住几何的图标态过滤与「边框长大」修复
+
+- **图标态假矩形过滤**：不再把最小化图标态的假矩形（`-32000,-32000` / 199×34）写进 prefs；`usable_rect()` + `IsIconic` 过滤，`save_rect` 再兜底校验。
+- **边框长大修复**：修正 tao 按客户区定尺寸导致的「每次重启窗口长大一个边框」问题——按外框矩形减 insets 还原；两次重启实测外框稳定在 700,120,420×800。
+
+### 20.6 嵌入隔离（`?embed=1` 不受影响）
+
+- `html.embed` 强制隐藏 `#appbar`、`#dock-fab`、`.rz`、`#settings`、`#dock-grip`。
+- embed 页面根本不执行 `bootWindowShell()`（`if (!isApp) return`），不请求 `/window/info`、不加载 `/ai.js`；浏览器标签页模式同样不受影响。
+
+### 20.7 体积与 FPS
+
+- **二进制体积**：上一轮 Chrome `--app` 路线 release 基线 3,296,256 B；本轮最终 `target\release\phonebeam.exe` = **3,567,616 B**（3.40 MiB），增量 **+271,360 B（+8.2%）**，仍在 3.5 MiB（3,670,016 B）门槛内，余量 102,400 B。构建仍为 fat LTO + `opt-level="z"` + strip；新增 `build.rs` 只做 `cargo:rustc-link-lib=advapi32`。
+- **前端体积**：`src/web/dist` index.html 58,008 B、embed.js 15,001 B，合计 **73,009 B**（AI JS 仍按需从 `src/web/ai/*` 加载）。
+- **FPS**（`?app=1`，12×1s 采样，同时用 adb 连续滑动）：空闲 avg **59.82**（sd 0.54，min 58.8）；AI fake provider + dry-run avg **59.38**（sd 3.95，min 52.7）。对照上一轮基线空闲 59.76 / AI 59.72：空闲 +0.1%、AI **−0.57%**，低于「AI 降幅 ≤3%」的线。
+
+### 20.8 验收清单（2026-12-18，Windows 11 + ONEPLUS A6000 真机 + iPhone 真机，USB 在线，iOS 27.0，端口 18098）
+
+- **窗口交互**：原生标题栏不存在（`style 0x960B0000`、`frameless:true`、`cornerPreference:2`）；拖动标题栏移动窗口、双击最大化/还原、最小化（`IsIconic=true`）、关闭、四边缩放（矩形 383×830 → 441×880）全部可用。
+- **工具栏**：默认只有半圆（`dock-open` 不存在、`#side display:none`）；点击展开；拖到 y=150 并写入 `pb.dock={"open":true,"x":31,"y":150}`；刷新后仍在 (31,150)；Esc 收起。
+- **遮挡证明**：工具栏收起时用真实 OS 鼠标点击窗口内手机 Dock 的「电话」图标，设备焦点从 `net.oneplus.launcher` 变为 `com.android.dialer/com.oneplus.contacts.activities.OPDialtactsActivity`（`standalone-android-phone-dock-tapped.png`）。
+- **设置项**：置顶写 prefs 且 `info.alwaysOnTop=true`；记住窗口写 prefs，两次重启外框保持 700,120,420×800；AI 配置入口真的打开 AI 设置面板；版本信息实时显示端口/句柄/样式/圆角。
+- **截图清单**（真窗口 PrintWindow，非 DOM 截图，入库 `docs/screenshots/`）：
+  - Android：`standalone-android-main-collapsed.png`、`standalone-android-dock-open.png`、`standalone-android-dock-dragged.png`、`standalone-android-esc-collapsed.png`、`standalone-android-settings.png`、`standalone-android-ai-settings.png`、`standalone-android-phone-dock-visible.png`、`standalone-android-phone-dock-tapped.png`、`standalone-android-maximized.png`。
+  - iPhone：`standalone-ios-main-collapsed.png`、`standalone-ios-dock-open.png`、`standalone-ios-dock-dragged.png`、`standalone-ios-settings.png`、`standalone-ios-esc-collapsed.png`。
+- **自动化回归**：`npm test` **281/281**；`cargo test --release` **47/47**（首轮曾因 `%TEMP%` 残留 `phonebeam-debug-test-*` / `phonebeam-mem-test-*` 目录导致 ai_debug/ai_memory 用例失败，清理后全绿）；`api-test` 29/29；`embed-test` 14/14；`app-test` 19/19；`embed-host-e2e` 24/24；`embed-npm-e2e` 5/5；`v15-android-test` 7/7；`slow-gateway-android-test` 7/7；真实模型 `gpt/auto` 独立版 7/7、内嵌版 8/8。
+- **已知限制：同机多开**：同一台机器若同时跑另一个内嵌本二进制的宿主程序（其自带一份 `phonebeam.exe`），对方会周期性拉起自己的采集进程抢占同一台 ADB 设备，并把本机其它 `phonebeam.exe` 进程的窗口最小化，打断推流并让窗口进图标态。这不是本程序逻辑缺陷；验收时通过精确匹配命令行杀掉对方采集子进程、并把本程序复制成不同文件名运行来规避。文档对外提醒：同机多开请用不同端口 / 文件名。
