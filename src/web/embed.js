@@ -13,9 +13,29 @@
  */
 (() => {
   if (customElements.get('phone-beam')) return;
-  const SCRIPT = document.currentScript;
-  const DEFAULT_WS = SCRIPT && SCRIPT.src
-    ? SCRIPT.src.replace(/^http/i, 'ws').replace(/\/embed\.js(\?.*)?$/i, '/ws')
+  // `document.currentScript` is null for `<script type="module">` and bundled imports.
+  // Fall back to a script tag / resource entry so module-hosted embeds still find the server.
+  function findEmbedScript() {
+    if (document.currentScript && document.currentScript.src) return document.currentScript;
+    const scripts = Array.from(document.scripts || []);
+    for (let i = scripts.length - 1; i >= 0; i--) {
+      const s = scripts[i];
+      if (s.src && /\/embed\.js(?:[?#].*)?$/i.test(s.src)) return s;
+    }
+    try {
+      const entries = performance.getEntriesByType('resource');
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const name = entries[i].name || '';
+        if (/\/embed\.js(?:[?#].*)?$/i.test(name)) return { src: name, dataset: {} };
+      }
+    } catch (_) {}
+    return null;
+  }
+  const SCRIPT = findEmbedScript();
+  const SCRIPT_SRC = SCRIPT && SCRIPT.src ? SCRIPT.src : null;
+  const SCRIPT_WS = SCRIPT && SCRIPT.dataset && SCRIPT.dataset.ws ? SCRIPT.dataset.ws : null;
+  const DEFAULT_WS = SCRIPT_SRC
+    ? SCRIPT_SRC.replace(/^http/i, 'ws').replace(/\/embed\.js(\?.*)?$/i, '/ws')
     : null;
 
   const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
@@ -27,10 +47,18 @@
     if (!src) return null;
     try { return new URL(src).origin; } catch (_) { return null; }
   }
-  const SERVER_ORIGIN = scriptOrigin(SCRIPT && SCRIPT.src);
+  function originFromWs(wsUrl) {
+    if (!wsUrl) return null;
+    try {
+      const u = new URL(wsUrl, location.href);
+      return (u.protocol === 'wss:' ? 'https://' : 'http://') + u.host;
+    } catch (_) { return null; }
+  }
+  const SERVER_ORIGIN = scriptOrigin(SCRIPT_SRC);
 
   const CSS = `
-    :host{display:block;position:relative;background:#000;overflow:hidden;contain:strict;min-height:80px}
+    :host{display:block;position:relative;background:#000;overflow:hidden;contain:layout paint;min-height:80px;
+          width:min(100%,420px);max-width:100%;max-height:100vh;aspect-ratio:9/19.5}
     .box{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
     canvas{display:block;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
     .ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;
@@ -54,6 +82,7 @@
       this._needKey = true; this._lastTs = 0; this._decFps = 0; this._recvFps = 0;
       this._prevFrameAt = 0; this._gapSum = 0; this._gapSq = 0; this._gapN = 0;
       this._ptr = null; this._retry = null; this._aiModule = null; this._ai = null;
+      this._connectFails = 0;
       this._onFrame = (f) => this._videoFrame(f);
 
       const cv = this.canvas;
@@ -117,7 +146,16 @@
 
     // ---- public API -------------------------------------------------------------------
     get status() { return this.state; }
-    get wsUrl() { return this.getAttribute('ws') || DEFAULT_WS; }
+    get wsUrl() {
+      const explicit = this.getAttribute('ws') || SCRIPT_WS
+        || (typeof globalThis.PHONEBEAM_WS === 'string' && globalThis.PHONEBEAM_WS) || null;
+      return explicit || DEFAULT_WS;
+    }
+    _serverOrigin() {
+      const explicit = this.getAttribute('ws') || SCRIPT_WS
+        || (typeof globalThis.PHONEBEAM_WS === 'string' && globalThis.PHONEBEAM_WS) || null;
+      return (explicit && originFromWs(explicit)) || SERVER_ORIGIN;
+    }
     send(obj) {
       this._notifyManualInput();
       const ws = this.state.ws;
@@ -224,8 +262,9 @@
      */
     async createAI(config) {
       if (!this._aiModule) {
-        if (!SERVER_ORIGIN) throw new Error('cannot derive server origin for /ai.js');
-        this._aiModule = await import(SERVER_ORIGIN + '/ai.js');
+        const origin = this._serverOrigin();
+        if (!origin) throw new Error('cannot derive server origin for /ai.js; add ws="ws://127.0.0.1:PORT/ws" to <phone-beam>');
+        this._aiModule = await import(origin + '/ai.js');
       }
       const host = this._makeHost();
       if (config && typeof config.onConfirm === 'function') {
@@ -252,11 +291,38 @@
     _connect() {
       const url = this.wsUrl;
       if (!url) { this._setOverlay('缺少 ws 地址'); return; }
-      const ws = new WebSocket(url);
+      let ws;
+      try {
+        ws = new WebSocket(url);
+      } catch (e) {
+        const detail = 'websocket blocked: ' + (e && e.message ? e.message : String(e));
+        this.state.state = 'error';
+        this.state.error = detail;
+        this._setOverlay('无法建立 WebSocket 连接：' + url
+          + '\n请检查宿主页面 CSP 的 connect-src 是否允许 ' + this._serverOrigin());
+        this.dispatchEvent(new CustomEvent('error', { detail }));
+        return;
+      }
       ws.binaryType = 'arraybuffer';
       this.state.ws = ws;
       this.state.state = 'connecting';
+      let opened = false;
+      let reported = false;
+      const explicit = this.getAttribute('ws') || SCRIPT_WS
+        || (typeof globalThis.PHONEBEAM_WS === 'string' && globalThis.PHONEBEAM_WS) || null;
+      const origin = this._serverOrigin();
+      const failHint = () => '无法连接 ' + url
+        + '\n请确认 PhoneBeam 已运行，并检查宿主页面 CSP 的 connect-src 是否允许 ' + origin
+        + (explicit ? '' : '\n若 embed.js 由宿主项目托管或打包，请给 <phone-beam> 设置 ws="ws://127.0.0.1:PORT/ws"');
+      const reportFail = (detail) => {
+        if (reported) return;
+        reported = true;
+        this.state.error = detail;
+        this.dispatchEvent(new CustomEvent('error', { detail }));
+      };
       ws.onopen = () => {
+        opened = true;
+        this._connectFails = 0;
         if (!this.state.ready) this.state.state = 'connected';
         try { ws.send('{"type":"keyframe"}'); } catch (_) {}
       };
@@ -272,10 +338,20 @@
           try { this._ai.rotateEpoch('reconnect'); } catch (_) {}
         }
         this.state.state = 'connecting';
-        if (!this.state.ready) this._setOverlay('连接断开，正在重连…');
+        if (!this.state.ready) {
+          this._connectFails++;
+          this._setOverlay(opened ? '连接断开，正在重连…' : failHint());
+          if (!opened) reportFail('websocket connection failed: ' + url);
+        }
         this._retry = setTimeout(() => this._connect(), 1000);
       };
-      ws.onerror = () => {};
+      // Chrome may only fire `error` (no `close`) when CSP connect-src blocks a WebSocket.
+      ws.onerror = () => {
+        if (this.state.ws !== ws || opened || this.state.ready) return;
+        this._connectFails++;
+        this._setOverlay(failHint());
+        reportFail('websocket connection failed: ' + url);
+      };
     }
 
     _json(text) {
@@ -498,6 +574,7 @@
       const st = this.state;
       const cv = this.canvas;
       const self = this;
+      const origin = this._serverOrigin();
       return {
         getDeviceState() {
           const cfg = st.config || {};
@@ -535,15 +612,15 @@
           return ok;
         },
         async fetchUiTree() {
-          if (!SERVER_ORIGIN) return null;
+          if (!origin) return null;
           try {
-            const res = await fetch(SERVER_ORIGIN + '/ui-tree');
+            const res = await fetch(origin + '/ui-tree');
             if (res.status === 204 || !res.ok) return null;
             return await res.text();
           } catch (_) { return null; }
         },
         fetch: (url, opts) => {
-          const u = /^https?:/i.test(String(url)) || !SERVER_ORIGIN ? url : SERVER_ORIGIN + url;
+          const u = /^https?:/i.test(String(url)) || !origin ? url : origin + url;
           const fx = globalThis['fetch'];
           return fx.call(globalThis, u, opts);
         },
