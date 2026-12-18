@@ -7,6 +7,15 @@ const root = path.join(__dirname, '..');
 const binDir = path.join(root, 'npm', 'bin');
 fs.mkdirSync(binDir, { recursive: true });
 
+// Keep the npm-shipped browser embed bundle in sync with the built web asset.
+const embedSrc = path.join(root, 'src', 'web', 'dist', 'embed.js');
+if (!fs.existsSync(embedSrc)) {
+  console.error('prepack: missing ' + embedSrc + ' — run `node scripts/minify-web.mjs` first');
+  process.exit(1);
+}
+fs.copyFileSync(embedSrc, path.join(root, 'npm', 'embed.js'));
+console.log('prepack: bundled npm/embed.js (' + fs.statSync(embedSrc).size + ' bytes)');
+
 if (process.platform === 'win32') {
   const src = path.join(root, 'target', 'release', 'phonebeam.exe');
   if (!fs.existsSync(src)) {
