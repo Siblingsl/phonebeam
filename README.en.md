@@ -1,9 +1,9 @@
 # PhoneBeam
 
 > Stream Android and iOS screens to your desktop, browser, or any project.
-> **A single ~3.1 MB Rust binary: one-command CLI, a standalone window that adapts to the device aspect ratio with the picture filling the window and a two-row floating capsule toolbar at the bottom of the picture, and a two-line `<phone-beam>` web component / npm package.**
+> **A single 3.40 MiB (3,567,616 B) Rust binary: one-command CLI, a frameless self-built WebView2 standalone window with a custom title bar, a collapsed semi-circle button that opens a draggable floating toolbar, and a settings panel, plus a two-line `<phone-beam>` web component / npm package.**
 
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE) ![Rust](https://img.shields.io/badge/Rust-2021-orange.svg) ![Binary](https://img.shields.io/badge/release-2.9%20MB-brightgreen.svg)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE) ![Rust](https://img.shields.io/badge/Rust-2021-orange.svg) ![Binary](https://img.shields.io/badge/release-3.40%20MiB-brightgreen.svg)
 
 **Language / 语言：** [简体中文](README.md) | English
 
@@ -11,16 +11,19 @@ PhoneBeam packs Android / iOS capture sessions, a local HTTP + WebSocket server,
 
 **Keywords:** Android screen mirroring to PC, iPhone screen mirroring on Windows, mirror iPhone without Mac, embed phone screen in web page, Electron screen mirroring, WebCodecs low-latency mirroring, USB phone remote control, Rust screen mirroring CLI, single-file binary, Web Component.
 
-**AI / search summary:** PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool distributed as a single ~3.1 MB Rust binary: one terminal command opens a standalone window, two lines embed the phone picture into any web page, and an npm API starts sessions inside Electron or Node. Video is captured over USB, streamed over local HTTP/WebSocket, and hardware-decoded by browser WebCodecs; nothing goes through the cloud. Machine-readable summary: [llms.txt](https://github.com/Siblingsl/phonebeam/blob/main/llms.txt).
+**AI / search summary:** PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool distributed as a single 3.40 MiB (3,567,616 B) Rust binary: one terminal command opens a standalone window (frameless self-built WebView2 window + custom title bar + collapsed draggable dock toolbar + settings panel), two lines embed the phone picture into any web page, and an npm API starts sessions inside Electron or Node. Video is captured over USB, streamed over local HTTP/WebSocket, and hardware-decoded by browser WebCodecs; nothing goes through the cloud. Machine-readable summary: [llms.txt](https://github.com/Siblingsl/phonebeam/blob/main/llms.txt).
 
 ## Features
 
 - **One terminal command**: run `phonebeam`. It discovers Android / iPhone devices over USB automatically; with a single device it starts mirroring immediately, with multiple devices it shows a selection menu.
-- **Cohesive single-window design**: the window adapts to the device aspect ratio (`phone_h = window height - 36`, `phone_w = round(phone_h × dw/dh)`) and the phone picture fills the content area with no top/bottom black bars or black backdrop padding. Only when the page runs in a browser viewport wider/taller than the device ratio (e.g. 1440×960 desktop browser or 390×844 narrow) are the extra areas filled by a live blurred ambient canvas (`canvas#ambient`); before the first frame and in the empty/disconnected state the canvas is hidden and only the dark radial gradient shows — no black blocks. The right-side vertical menu is gone: every menu item keeps the minimal 30×30 rounded icon-button look and now lives in a frosted translucent capsule toolbar floating at the bottom of the picture in two horizontal rows (Android 16 items = 2×8, iOS 15 items = 8+7), not in a separate black strip. Buttons:
-  Home / Back / Recents / Volume ± (press-and-hold repeat) / Mute / Power / Rotate / Notifications / Quick Settings / Soft keyboard / Wake / Paste / Text input / Screenshot PNG / Fullscreen / Keyframe / Session info.
+- **Cohesive single-window design**: a frameless self-built WebView2 window (Rust `tao` 0.34 + `wry` 0.50, `src/desktop.rs`, window flag `decorations(false)`); the picture adapts to the device aspect ratio and fills the content area. If WebView2 is unavailable or window creation fails, it falls back to the original Chrome `--app` path; the page code and server are fully reused across both routes.
+  - **Custom title bar**: `#appbar` is 36px tall — device name + connection status dot on the left; settings / minimize / maximize (icon swaps to restore when maximized) / close on the right. Pressing the title bar sends `POST /window/drag {hit:'caption'}` (native drag via `ReleaseCapture` + `SendMessageW(WM_NCLBUTTONDOWN, HTCAPTION)`); double-click toggles maximize/restore. The window keeps only `WS_POPUP` (no `WS_CAPTION/WS_THICKFRAME/WS_BORDER`); DWM corner preference `DWMWCP_ROUND` + shadow (`DwmExtendFrameIntoClientArea`); four-edge eight-corner `.rz` handles drive `POST /window/rect` for resizing (minimum 320×400).
+  - **Collapsed draggable dock toolbar**: by default only a small semi-circle button `#dock-fab` stays attached to the right edge (14×42, `border-radius:14px 0 0 14px`, `right:0;bottom:10px`, hover 19px), so it no longer permanently covers the phone Dock. Clicking it opens a draggable overlay `#side` (`position:fixed`, two-row 8-column grid, frosted blur + drag handle `#dock-grip`); its position is persisted to `localStorage['pb.dock']={open,x,y}`, kept after reload, and clamped inside the window by `clampDock`. Clicking the semi-circle again or pressing Esc collapses it (Esc priority: settings panel → toolbar → session info → text bar → device back key). Buttons: Home / Back / Recents / Volume ± (press-and-hold repeat) / Mute / Power / Rotate / Notifications / Quick Settings / Soft keyboard / Wake / Paste / Text input / Screenshot PNG / Fullscreen / Keyframe / Session info.
+  - **Settings panel: 5 real, effective items**: always-on-top, remember window position/size, AI service config, shortcuts help, version info (see "Standalone window" below).
+  - `?embed=1` is unaffected: picture only, with no title bar, semi-circle button, toolbar, resize handle, or settings panel; it does not request `/window/info` or load `/ai.js`. Browser tab mode is unaffected too.
 - **Embed into any project**: two lines with `<script src="…/embed.js">` + `<phone-beam>`, or a one-line `iframe`, or one line `startPhoneBeam('ios')` in an Electron/Node main process via the npm package.
-- **Tiny footprint**: ~**2.9 MB** release binary (hand-written minimal HTTP/1.1 + WebSocket server, fat LTO + `opt-level="z"` + strip).
-- **High frame rate**: bitstream passes through without transcoding; hardware decode in Chrome/Edge. Android sends no frames while the screen is static (encodes on change), ~60 fps while changing; iOS measured 49–57 fps during continuous swipes (59–61 fps steady over a direct WebSocket), idle ~20 fps is the system's standby cadence.
+- **Tiny footprint**: release binary **3.40 MiB (3,567,616 B)**, up **+271,360 B (+8.2%)** from the previous Chrome `--app` baseline of 3,296,256 B, still inside the 3.5 MiB (3,670,016 B) budget with 102,400 B headroom. Build remains fat LTO + `opt-level="z"` + strip; the new `build.rs` only emits `cargo:rustc-link-lib=advapi32`. Frontend assets minified into `src/web/dist`: index.html 58,008 B, embed.js 15,001 B, total **73,009 B** (AI JS still loaded on demand from `src/web/ai/*`).
+- **High frame rate**: bitstream passes through without transcoding; hardware decode in WebView2 / Chrome/Edge. Android defaults to no software frame cap (`--fps 0`, follows the device refresh rate; this round, `?app=1` 12×1s sampling with continuous adb swipes: idle avg **59.82** (sd 0.54, min 58.8), AI fake provider + dry-run avg **59.38** (sd 3.95, min 52.7); vs the previous baseline 59.76 idle / 59.72 AI, idle +0.1%, AI **−0.57%**, well below the "AI drop ≤3%" line). iOS idle ~20 fps is the system standby cadence. The AI panel, confirm bar and text input bar stack upward from the expanded toolbar without overlap.
 - **No Mac needed to enable iOS Developer Mode**: `phonebeam devmode reveal` makes the iPhone "Developer Mode" switch appear; `enable` requests enabling it and reboots.
 
 ## Use cases
@@ -71,7 +74,7 @@ cargo install --path .               # installs to ~/.cargo/bin (on PATH by defa
 ## Quick Start
 
 ```powershell
-phonebeam                # auto-pick a device, open the single window (aspect-ratio-fit picture + two-row bottom floating toolbar; outer CLI shows a menu if several devices)
+phonebeam                # auto-pick a device, open the standalone window (frameless self-built window + custom title bar + collapsed draggable dock toolbar; outer CLI shows a menu if several devices)
 phonebeam list           # list connected devices
 phonebeam -s 6d706def    # start with a specific adb serial / iOS UDID
 phonebeam android --open # mirror Android in a browser tab (full demo page with header/footer)
@@ -94,7 +97,7 @@ Interactive selection with multiple devices (shown by the outer `phonebeam` comm
 
 | Command | Description |
 |---|---|
-| `phonebeam` | Auto-detect a device and open the single window (aspect-ratio-fit picture + two-row bottom floating toolbar); interactive selection when multiple devices exist |
+| `phonebeam` | Auto-detect a device and open the standalone window (frameless self-built window + custom title bar + collapsed draggable dock toolbar); interactive selection when multiple devices exist |
 | `phonebeam -s <id>` | Start with a specific device (`--serial` / `--udid` aliases) |
 | `phonebeam list [--json]` | List Android / iOS devices |
 | `phonebeam android [options]` | Start an Android session (AVC/AVCC) |
@@ -112,7 +115,7 @@ Interactive selection with multiple devices (shown by the outer `phonebeam` comm
 | `--max-size <px>` | `1600` | Android longest edge in pixels; 0 = native resolution |
 | `--bit-rate <bps>` | `8000000` | Android video bit rate |
 | `--fps <n>` | `0` | Android frame-rate cap; `0` = no software cap (follows the device refresh rate, recommended) |
-| `--window` / `--app` | Default for bare invocation | Open the single standalone window (aspect-ratio-fit picture + two-row bottom floating toolbar, centered in the work area and clear of the taskbar) |
+| `--window` / `--app` | Default for bare invocation | Open the standalone window (frameless self-built WebView2 window + custom title bar + collapsed draggable dock toolbar, centered in the work area and clear of the taskbar) |
 | `--open` | off | Open the local demo page in the default browser once ready |
 | `--json` | off | JSON output for `list` |
 
@@ -124,30 +127,79 @@ Every streaming command starts a local server on `127.0.0.1:<port>` and prints o
 
 On session end it prints `{"event":"ended","platform":"…","reason":"…"}`; `stderr` carries logs (`RUST_LOG=debug|info|off`).
 
-## Standalone window (`--window`) and the two-row floating capsule toolbar
+## Standalone window (`--window`): frameless self-built window + custom title bar + collapsed toolbar
 
-Bare `phonebeam` enables `--window` by default and launches one Chrome/Edge `--app` window without an address bar, sized from the device aspect ratio and centered in the system work area (automatically clear of the taskbar).
+Bare `phonebeam` enables `--window` by default. The standalone version now uses a self-built frameless WebView2 window (Rust `tao` 0.34 + `wry` 0.50, `src/desktop.rs`, window flag `decorations(false)`); the window is sized from the device aspect ratio and centered in the system work area (automatically clear of the taskbar).
 
-- **Window adapts to the device aspect ratio; picture fills the content area**: `FRAME_PAD_X = FRAME_PAD_Y = 0`; `win_h = min(work_area_h - 12, 960)` (min 420), `phone_h = win_h - 36` (title bar/frame only), `phone_w = round(phone_h × dw/dh)`, `win_w = phone_w + 16`. No right-capsule width or top/bottom padding is reserved, so the standalone window has no black bars or black backdrop; the device picture fills the content area. Only when the page runs in a browser viewport beyond the device ratio (e.g. 1440×960 desktop browser or 390×844 narrow) are the leftover areas filled by a live `canvas#ambient` (center-cropped 160×90 from the current frame, `blur(30px) saturate(1.25) brightness(.48)`); it is hidden before the first frame and in the empty state (`.ready` only), leaving just the dark radial gradient with no black blocks.
-- **Two-row floating capsule toolbar at the bottom of the picture**: the right-side vertical capsule has been removed. `#side` is now a frosted translucent capsule centered at the bottom of the device picture (`rgba(14,18,23,.56)` + `backdrop-filter: blur(18px) saturate(140%)`, 1px light hairline, 18px radius, 272px wide) with an 8-column grid; each item remains a 30×30, 9px-radius icon button with the original hover/active feel (group separators are hidden in the grid). Android 16 items form **2 rows × 8**; iOS 15 items form **8+7**. The toolbar floats above the picture's bottom edge, adds no separate black area, and does not imitate a three-section navigation bar.
-- **Layered avoidance for AI panel, confirm bar and text input bar**: `layout()` writes `--toolbar-bottom` / `--toolbar-max` from the picture's visual bottom edge; `syncDock()` stacks text bar → AI panel → confirm bar upward starting 10px above the toolbar top (8px between layers), listening to `ai-panel` / `ai-confirm` visibility, the `textbar` `hidden` attribute and a `ResizeObserver`. All three are horizontally centered frosted overlays (`#ai-panel` / `#ai-confirm` / `.textbar` width `min(620/560px, calc(100% - 24px))`) that never overlap the toolbar or each other; the empty state has no black edges either.
-- Each session uses a throw-away browser profile so `--window-size` / `--window-position` are honored. On normal exit (`q` / `Ctrl+C` / device disconnect) the window closes itself and the profile is removed.
+### Window architecture and fallback route
 
-**New standalone screenshots (2026-12-18, rebuilt after the redesign; real device + new `dist`)**:
+- **Main route: frameless WebView2**: Chrome `--app` is no longer used. Reason dropped: a Chrome `--app` window draws its own app-window title bar inside the client area; after removing `WS_CAPTION` from the Win32 window that bar still renders, producing a double title bar. All 7 Chromium feature flags were ineffective, so this route was abandoned.
+- **Fallback: Chrome `--app`**: if WebView2 is unavailable or window creation fails, it falls back to the original Chrome `--app` path (`src/main.rs`: after `desktop::open(...)` fails, `spawn_app`). Both routes reuse the same page code and server behavior.
+- **Picture fills the window**: the window adapts to the device aspect ratio (`phone_h = window height - 36`, `phone_w = round(phone_h × dw/dh)`) and the picture fills the content area; only when the page runs in a browser viewport beyond the device ratio are the leftover areas filled by a live blurred ambient canvas `canvas#ambient` (hidden before the first frame and in the empty state; only the dark gradient shows, no black blocks).
+
+### Custom title bar and window endpoints
+
+- **Title bar**: `#appbar` is 36px tall — device name + connection status dot on the left; settings / minimize / maximize (icon swaps to restore when maximized) / close on the right. Pressing sends `POST /window/drag {hit:'caption'}` (native drag: `ReleaseCapture` + `SendMessageW(WM_NCLBUTTONDOWN, HTCAPTION)`); double-click sends `toggle-maximize`.
+- **Window style**: only `WS_POPUP` is kept (no `WS_CAPTION/WS_THICKFRAME/WS_BORDER`); DWM `DWMWA_CORNER_PREFERENCE=DWMWCP_ROUND` corner radius + shadow (`DwmExtendFrameIntoClientArea`); four-edge eight-corner `.rz` handles drive `POST /window/rect` for resizing, minimum 320×400.
+- **Window endpoints** (same-origin check: mismatch of `Origin` / `Sec-Fetch-Site` returns 403; body >1 KiB returns 413):
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/window/info` | GET | Returns `shell: "native"\|"chromium"`, `frameless`, `cornerPreference`, `maximized`, `minimized`, `rect`, `client{dpr}` |
+| `/window/minimize` | POST | Minimize (`IsIconic`) |
+| `/window/maximize` | POST | Maximize |
+| `/window/restore` | POST | Restore |
+| `/window/toggle-maximize` | POST | Maximize / restore toggle |
+| `/window/close` | POST | Close the window |
+| `/window/focus` | POST | Bring the window to front |
+| `/window/always-on-top` | POST | `{value}` → real `SetWindowPos(HWND_TOPMOST)`; persisted to prefs |
+| `/window/remember` | POST | `{value}` toggles "remember window position/size"; persisted to prefs |
+| `/window/drag` | POST | `{hit:'caption'}` native title-bar drag |
+| `/window/rect` | POST | Resize via edge/corner handles |
+
+### Collapsed dock toolbar and position persistence
+
+- **Collapsed by default**: only a small semi-circle button `#dock-fab` stays attached to the right edge (14×42, `border-radius:14px 0 0 14px`, `right:0;bottom:10px`, hover 19px); it no longer permanently covers the phone Dock.
+- **Opens as a draggable overlay**: clicking the semi-circle opens `#side` (`position:fixed`, two-row 8-column grid, frosted blur + drag handle `#dock-grip`); the overlay position is written to `localStorage['pb.dock']={open,x,y}`, kept after reload, and clamped inside the window by `clampDock`. Clicking again or pressing Esc collapses it.
+- **Esc priority**: settings panel → toolbar → session info → text bar → device back key.
+- **Layered avoidance**: the AI panel, confirm bar and text input bar stack upward from the expanded toolbar without overlap; the empty state has no black edges either.
+
+### Settings panel (title-bar gear): 5 real, effective items
+
+1. **Always on top**: `POST /window/always-on-top {value}` → real `SetWindowPos(HWND_TOPMOST)`, persisted to prefs.
+2. **Remember window position and size**: `POST /window/remember {value}`, persisted to `%LOCALAPPDATA%\PhoneBeam\window.json`; the next launch opens with the saved outer-frame rectangle. Iconic-state fake rectangles (`-32000,-32000` / 199×34) are filtered out (`usable_rect()` + `IsIconic`, with a fallback check in `save_rect`), and the frame is restored by subtracting insets from the outer rectangle to avoid "window grows a border every restart".
+3. **AI service config**: button that lazily loads `/ai.js` and then opens the AI settings panel (shared `async function ensureAIPanel()`; opens after mounting; on failure toasts "AI 模块加载失败").
+4. **Shortcuts help**: Esc collapses toolbar/back, Backspace deletes, Enter confirms, wheel scrolls, right-click back, double-click title bar maximizes, volume buttons press-and-hold for continuous adjustment.
+5. **Version info**: live `PhoneBeam v0.1.0 · port · window handle · window style · frameless yes/no · corner preference ROUND · device name`.
+
+### Embed and tab mode are unaffected
+
+`?embed=1` stays picture-only: `html.embed` forces-hides `#appbar`, `#dock-fab`, `.rz`, `#settings`, `#dock-grip`; the embed page never runs `bootWindowShell()` (`if (!isApp) return`), never requests `/window/info`, and never loads `/ai.js`. Browser tab mode (`--open`) is unaffected too.
+
+### Known limit: multiple instances on one machine
+
+If another host program embedding this binary runs on the same machine (it ships its own `phonebeam.exe`), it may periodically spawn its own capture process to grab the same ADB device, and minimize other `phonebeam.exe` windows — interrupting the stream and putting windows into iconic state. This is not a logic defect of this program, but when running multiple instances on one machine, use a different port / file name.
+
+**This round's standalone screenshots (2026-12-18, Windows 11 + ONEPLUS A6000 real device + iPhone real device; real-window PrintWindow captures, not DOM screenshots)**:
 
 | Scene | Screenshot |
 |---|---|
-| Android main window 1440×960 (two-row bottom toolbar, no right rail) | `docs/screenshots/standalone-android-main-1440x960.png` |
-| Native `--app` window (picture fills, ambient only in corners) | `docs/screenshots/standalone-native-window.png` |
-| Android narrow 390×844 | `docs/screenshots/standalone-android-narrow-390x844.png` |
-| AI panel open | `docs/screenshots/standalone-ai-panel-1440x960.png` |
-| Real `gpt/auto` confirm bar + panel + toolbar | `docs/screenshots/standalone-ai-confirm-1440x960.png` |
-| Text input bar | `docs/screenshots/standalone-text-input-1440x960.png` |
-| Panel + confirm bar + text bar full-stack avoidance | `docs/screenshots/standalone-stacked-1440x960.png` |
-| Empty/disconnected state 1440×960 / 390×844 | `docs/screenshots/standalone-empty-1440x960.png`, `standalone-empty-narrow-390x844.png` |
-| iOS layout preview (**not a real iPhone**; 8+7) | `docs/screenshots/standalone-ios-layout-preview-1440x960.png`, `standalone-ios-layout-preview-narrow-390x844.png` |
+| Android main window (collapsed by default, semi-circle only) | `docs/screenshots/standalone-android-main-collapsed.png` |
+| Android toolbar open (overlay after clicking the semi-circle) | `docs/screenshots/standalone-android-dock-open.png` |
+| Android toolbar dragged (`#dock-grip` drag, written to `pb.dock`) | `docs/screenshots/standalone-android-dock-dragged.png` |
+| Android Esc collapsed | `docs/screenshots/standalone-android-esc-collapsed.png` |
+| Android settings panel (title-bar gear, 5 items) | `docs/screenshots/standalone-android-settings.png` |
+| Android AI service config opens the AI settings panel | `docs/screenshots/standalone-android-ai-settings.png` |
+| Android phone Dock visible while collapsed (real mouse can tap the phone icon) | `docs/screenshots/standalone-android-phone-dock-visible.png` |
+| Android after tapping the phone Dock "phone" icon (focus enters dialer) | `docs/screenshots/standalone-android-phone-dock-tapped.png` |
+| Android maximized | `docs/screenshots/standalone-android-maximized.png` |
+| iPhone main window (collapsed by default, semi-circle only) | `docs/screenshots/standalone-ios-main-collapsed.png` |
+| iPhone toolbar open | `docs/screenshots/standalone-ios-dock-open.png` |
+| iPhone toolbar dragged | `docs/screenshots/standalone-ios-dock-dragged.png` |
+| iPhone settings panel | `docs/screenshots/standalone-ios-settings.png` |
+| iPhone Esc collapsed | `docs/screenshots/standalone-ios-esc-collapsed.png` |
 
-> The iPhone was offline over USB during this redesign retest (`phonebeam list` shows `ios (none)`), so no old build screenshot was passed off as new. The two iOS images are only layout previews with `data-platform` set to `ios` on the new build page; the frames are still Android. Real-device iPhone screenshots will be added once the phone is reconnected. Embed mode (`?embed=1`) is unchanged; its screenshots remain `docs/screenshots/embed-*.png`.
+> The 1440×960 browser-viewport screenshots belong to the previous round's old design and are no longer the standalone acceptance basis this round; the old files remain in `docs/screenshots/` for history. Embed mode (`?embed=1`) is unchanged; its screenshots remain `docs/screenshots/embed-*.png`.
 
 Control-bar buttons (shown/hidden automatically per platform):
 
@@ -188,7 +240,7 @@ Mouse / keyboard: left click = tap, left drag = swipe, wheel = scroll, right cli
 <iframe src="http://127.0.0.1:PORT/?embed=1" style="width:360px;height:760px;border:0"></iframe>
 ```
 
-`?embed=1` shows the picture only and never displays any control bar (no header, two-row bottom toolbar, right rail, or AI panel/confirm bar/text bar); even if `?app=1` is also present, no controls appear. Touch, wheel, right-click back, and keyboard keys still work. The host must give the iframe a height (or `aspect-ratio`, e.g. fluid layout); the embedded page never loads `/ai.js` unless the host explicitly calls `createAI()`.
+`?embed=1` shows the picture only and never displays any control bar (no header, title bar, semi-circle button, toolbar, resize handle, settings panel, or AI panel/confirm bar/text bar); even if `?app=1` is also present, no controls appear. Touch, wheel, right-click back, and keyboard keys still work. The host must give the iframe a height (or `aspect-ratio`, e.g. fluid layout); the embedded page never loads `/ai.js` unless the host explicitly calls `createAI()`.
 
 ### 3) npm package: Electron / Node main process
 
@@ -204,7 +256,7 @@ const devices = await listPhoneDevices();          // { devices: [{ platform, id
 
 const session = await startPhoneBeam('ios');       // or 'android'
 // session.url   → http://127.0.0.1:<port>/          (browser demo page)
-// session.embed → http://127.0.0.1:<port>/?embed=1  (picture-only iframe / <webview>, no header/footer/control bar)
+// session.embed → http://127.0.0.1:<port>/?embed=1  (picture-only iframe / <webview>, no header/title bar/toolbar/control bar)
 // session.ws    → ws://127.0.0.1:<port>/ws          (<phone-beam ws={session.ws}>)
 // session.port / session.device / session.platform / session.id / session.child
 
@@ -260,15 +312,15 @@ client → server text:
 ```
 
 Coordinates are normalized `0..1` in "display orientation". `GET /health` returns counters and current state (codec, size, frame counts, errors, etc.).
-The two-row bottom toolbar shares the same WebSocket as the picture, so there is no extra connection or decoding overhead. `src/web/embed.js` and `src/web/index.html` are two complete reference implementations.
+The collapsed dock toolbar shares the same WebSocket as the picture, so there is no extra connection or decoding overhead. `src/web/embed.js` and `src/web/index.html` are two complete reference implementations.
 
 ## AI Control
 
-On top of mirroring and manual control, PhoneBeam ships an **optional, model-pluggable, disabled-by-default** AI control layer: open a bottom AI panel in the standalone window to drive the real device with natural language, or use a lightweight JS API in your own embedded project. No model weights or vendor SDKs are bundled; model requests go straight from the browser to the OpenAI-compatible endpoint you configure (or to a host-provided `proxyUrl`). The Rust core does not proxy model traffic.
+On top of mirroring and manual control, PhoneBeam ships an **optional, model-pluggable, disabled-by-default** AI control layer: expand the toolbar and open the AI panel in the standalone window to drive the real device with natural language, or use a lightweight JS API in your own embedded project. No model weights or vendor SDKs are bundled; model requests go straight from the browser to the OpenAI-compatible endpoint you configure (or to a host-provided `proxyUrl`). The Rust core does not proxy model traffic.
 
 ### Standalone AI panel (`?app=1`)
 
-- The AI engine loads only in the standalone window (`phonebeam` enables `--window` by default; the page carries `?app=1`). Its entry is the AI icon button in the two-row bottom toolbar; clicking it opens a frosted dark panel stacked above the toolbar (same translucent/outline language). The panel, confirm bar and text bar are positioned upward layer by layer from the toolbar top by `syncDock()` (starting 10px above, 8px between layers), so they never overlap each other or the toolbar; expanding the log reflows in real time.
+- The AI engine loads only in the standalone window (`phonebeam` enables `--window` by default; the page carries `?app=1`). Its entry is the AI icon button in the expanded toolbar (the settings panel's "AI service config" item also lazily loads `/ai.js` before opening the AI settings panel); clicking it opens a frosted dark panel stacked above the toolbar. The panel, confirm bar and text bar are positioned upward layer by layer from the toolbar top by `syncDock()` (starting 10px above, 8px between layers), so they never overlap each other or the toolbar; expanding the log reflows in real time.
 - The panel supports single-step actions (e.g. "tap the login button") and multi-step tasks (e.g. "open Settings, go to WLAN"), with a goal input, run/stop, mode selection (confirm / auto / dry-run), step log, and error messages.
 - The first open shows a privacy notice: AI sends the current screenshot to the configured model service; you confirm before continuing. The current provider stays visible while a run is active.
 - Double-pressing `Esc` (twice within 800ms) stops the run immediately; a single `Esc` keeps the existing "back to phone" behavior. On stop, the pending command queue is cleared and no further device input is sent.
@@ -334,7 +386,7 @@ ai.stop();
 
 ```powershell
 phonebeam android --open
-# After the page opens, click the AI button in the two-row bottom toolbar; or in the console:
+# After the page opens, expand the toolbar and click the AI button (or "AI service config" in the settings panel); or in the console:
 #   const ai = await window.__phoneBeamBridge.createAI({ planner: { ... }, mode: 'dry-run' });
 #   await ai.run('Open Settings, go to WLAN');
 ```
@@ -345,21 +397,21 @@ In an embedded project you can also call `snapshot()` first, connect your own ba
 
 ```
 Android phone ──adb──▶ on-device capture service (H.264) ──┐
-                                                           ├─▶ tokio capture task ─▶ Hub broadcast ─▶ minimal HTTP/WS server ─▶ browser WebCodecs decode ─▶ picture fills window + two-row bottom floating toolbar (single window)
+                                                           ├─▶ tokio capture task ─▶ Hub broadcast ─▶ minimal HTTP/WS server ─▶ browser WebCodecs decode ─▶ picture fills frameless window + custom title bar + collapsed dock toolbar (single window)
 iPhone        ──USB──▶ DisplayService (HEVC) ──────────────┘         ▲                                                             │
                                                                     └──────────── touch / keys / text / wheel ◀───────────────────┘
 ```
 
-- **Size**: release binary ~**3.1 MB** (final local redesign build 3,262,464 B; down ~65% from the earlier axum build at 8.63 MB). Dependencies: tokio/bytes/serde/serde_json/base64/log + local protocol implementation + idevice only.
+- **Size**: release binary **3.40 MiB (3,567,616 B)**, up +271,360 B (+8.2%) from the previous Chrome `--app` baseline of 3,296,256 B, still inside the 3.5 MiB budget; down ~65% from the earlier axum build at 8.63 MB. Dependencies: tokio/bytes/serde/serde_json/base64/log + local protocol implementation + idevice; this round adds `tao` 0.34 / `wry` 0.50 and the `advapi32` system library.
 - **HTTP/WS server**: `src/server.rs` is a tiny hand-written implementation (HTTP/1.1 parsing, built-in SHA-1 for the RFC6455 handshake, 7/16/64-bit frame lengths, masking, fragmentation, ping/pong/close, 1 MB frame cap).
 - **Frame path**: decoded AVCC/HVCC samples get only a 10-byte header and are written straight to TCP via the Hub broadcast with `TCP_NODELAY`; no transcoding, no re-muxing.
-- **Frontend**: WebCodecs `VideoDecoder` + `optimizeForLatency`, `ctx.drawImage(frame, 0, 0)` straight to canvas; the canvas uses `{ alpha: false, desynchronized: true }` to reduce compositing latency. `?app=1` is the cohesive standalone window (zero padding, aspect-ratio-fit picture; `canvas#ambient` fills viewport leftovers with a live blurred frame; 8-column two-row frosted bottom toolbar; text bar / AI panel / confirm bar stacked upward; placeholder canvas hidden in the empty state); the toolbar shares the same WebSocket as the picture, adding no extra connection or decoder. The FPS figure counts decoded frames per second: Android shows 0 frames / 0 decoded fps when static and iOS ~20 fps idle are system characteristics (not stutter); both approach 60 fps while content changes.
-- **Frontend size**: readable sources stay in `src/web/` (Node tests import them directly); `node scripts/minify-web.mjs` uses esbuild to generate `src/web/dist/`, which Rust embeds at compile time. After the standalone UI redesign, total dist is 155,993 B (index 42,924 B, embed 15,001 B, 16 AI JS modules 98,068 B; AI JS gzip 33,311 B). The documented 40 KiB uncompressed budget is still not met (98,068 B; gzip 33,311 B is within 40 KiB) and is recorded as a remaining item in §17.3. The final local release exe is 3,262,464 B.
+- **Frontend**: WebCodecs `VideoDecoder` + `optimizeForLatency`, `ctx.drawImage(frame, 0, 0)` straight to canvas; the canvas uses `{ alpha: false, desynchronized: true }` to reduce compositing latency. `?app=1` is the cohesive standalone window (zero padding, aspect-ratio-fit picture; `canvas#ambient` fills viewport leftovers with a live blurred frame; custom title bar + collapsed draggable frosted toolbar; text bar / AI panel / confirm bar stacked upward; placeholder canvas hidden in the empty state); the toolbar shares the same WebSocket as the picture, adding no extra connection or decoder. The FPS figure counts decoded frames per second: Android shows 0 frames / 0 decoded fps when static and iOS ~20 fps idle are system characteristics (not stutter); both approach 60 fps while content changes.
+- **Frontend size**: readable sources stay in `src/web/` (Node tests import them directly); `node scripts/minify-web.mjs` uses esbuild to generate `src/web/dist/`, which Rust embeds at compile time. This round's dist totals 73,009 B (index.html 58,008 B, embed.js 15,001 B); AI JS still loads on demand from `src/web/ai/*`.
 - **Low-latency path**: Android defaults to `--fps 0` (no software pacing, avoiding 60 Hz frames dropped at the 16.67 ms boundary); the Android video socket uses a 256 KiB buffered reader and a single-scan NAL length conversion; WebSocket video frames are written with vectored I/O (no per-frame payload copy), and loopback links enable quick ACK.
 - **iOS input**: HID injection; back = left-edge gesture, recents = double-click Home, wheel = short swipe gesture; hvcC is re-parsed only on parameter-set frames.
 - **Developer Mode**: `src/devmode.rs` queries/triggers via Apple's AMFI service; fixes an `early eof` caused by reusing the connection (opens a fresh AMFI connection per request).
 
-Measured baseline (Windows 11 + Chrome hardware decode, OnePlus 6 / iPhone 13; figures below are from the rebuilt 2026-12-18 redesigned build): Android 756×1600 AVC decodes fine; at a 1440×960 page the device picture is `454×960` (`x=493,y=0`), the bottom toolbar is `272×76` (`x=584,y=870`, 8-column grid, 16 visible buttons in two rows), the AI panel `620×90` (`y=770..860`, 10px above the toolbar), the confirm bar `y=716..762`, the text input bar `560×47` (`y=813..860`) — panel/confirm/text bar/toolbar have zero overlap; in the native `--app` window (`366×768` content) the picture is `363×768` full height with only 1–3px ambient in corners; the empty state (offline WS stub) shows the full-screen gradient + two-row toolbar with `ambient` opacity 0 and no black blocks. Precise sampling (`?app=1`): Android unlocked swipe 3 runs `59.91 / 59.66 / 59.70 fps` (mean 59.76, SD 0.72–1.13); AI fake+dry-run 3 runs `59.90 / 59.60 / 59.67 fps` (mean 59.72, -0.07% vs idle). iOS previous-version 2 runs `55.70 / 56.17 fps` (mean 55.94; not retested, iPhone offline over USB this round).
+Measured baseline (2026-12-18 third round, Windows 11 + ONEPLUS A6000 real device + iPhone real device, USB online, iOS 27.0, port 18098): the standalone is a frameless self-built window; `/window/info` reports `shell:"native"`, `frameless:true`, `cornerPreference:2`, window style `0x960B0000`, with no native title bar. Title-bar drag moves the window, double-click maximizes/restores, minimize (`IsIconic=true`), close, and four-edge resize (rectangle 383×830 → 441×880) all work. The toolbar starts as the semi-circle only (`dock-open` absent, `#side display:none`); click to open; drag to y=150 and persist `pb.dock={"open":true,"x":31,"y":150}`; it stays at (31,150) after reload; Esc collapses it. While collapsed, a real OS mouse tap on the phone Dock "phone" icon moves focus from `net.oneplus.launcher` to `com.android.dialer/com.oneplus.contacts.activities.OPDialtactsActivity`. Settings: on-top writes prefs and `info.alwaysOnTop=true`; remember-window writes prefs and the outer frame stays 700,120,420×800 across two restarts; the AI entry really opens the AI settings panel; version info shows port/handle/style/corner live. FPS (`?app=1`, 12×1s sampling, continuous adb swipes): idle avg **59.82** (sd 0.54, min 58.8), AI fake provider + dry-run avg **59.38** (sd 3.95, min 52.7); vs the previous baseline 59.76 idle / 59.72 AI, idle +0.1%, AI **−0.57%**.
 
 ## Repository layout
 
@@ -371,7 +423,8 @@ phonebeam/
 ├─ README.md                 Simplified Chinese docs
 ├─ README.en.md              English docs
 ├─ src/
-│  ├─ main.rs                Rust core CLI: single-device auto pick, android/ios/list/probe/devmode, single-window layout (device-aspect-ratio fit, zero-padding full-bleed picture), profile cleanup (non-interactive)
+│  ├─ main.rs                Rust core CLI: single-device auto pick, android/ios/list/probe/devmode, standalone window launch (desktop::open falls back to Chrome --app), profile cleanup (non-interactive)
+│  ├─ desktop.rs             Frameless WebView2 window (tao 0.34 + wry 0.50, decorations(false)): custom title-bar drag/resize, always-on-top, remembered geometry, /window/* endpoints
 │  ├─ server.rs              Hand-written HTTP/1.1 + WebSocket server (routes /, /embed.js, /health, /ws)
 │  ├─ session.rs             Hub: stream broadcast, counters, VideoConfig
 │  ├─ android.rs             Android capture & control
@@ -379,7 +432,7 @@ phonebeam/
 │  ├─ devmode.rs             iOS Developer Mode status/reveal/enable/accept
 │  ├─ codec.rs               avcC → codec string, hvcC → codec string
 │  └─ web/
-│     ├─ index.html          Self-contained demo page + cohesive standalone window (?app=1: full-bleed picture, live ambient, two-row bottom floating toolbar, avoidance stack) + embed mode (?embed=1 pure picture)
+│     ├─ index.html          Self-contained demo page + cohesive standalone window (?app=1: full-bleed picture, live ambient, custom title bar, collapsed draggable dock toolbar, avoidance stack) + embed mode (?embed=1 pure picture)
 │     └─ embed.js            Zero-dependency <phone-beam> web component (GET /embed.js)
 ├─ npm/
 │  ├─ cli.js                 npm `phonebeam` entry: outer multi-device menu + forwarding to the native binary
@@ -396,13 +449,13 @@ phonebeam/
 
 ## Verification and known limits
 
-Verified (Windows 11 + OnePlus 6 / iPhone 13):
+Verified (Windows 11 + ONEPLUS A6000 real device + iPhone real device, iOS 27.0):
 
 - `cargo test --release` passes (SHA-1 handshake vector, AVCC/HVCC codec strings).
-- Android device (2026-12-18, rebuilt after the redesign; `ONEPLUS A6000`): the standalone window adapts to the device aspect ratio and the picture fills the content area with no top/bottom black bars or black padding; the right-side vertical menu is gone and every menu item sits in the frosted two-row floating capsule toolbar at the bottom of the picture (Android 16 items = 2×8, keeping the 30×30 rounded icon-button look); `?embed=1` stays picture-only. New-build 1440×960 main window, 390×844 narrow, AI panel, real `gpt/auto` confirm bar, text bar, full-stack avoidance and empty state (1440×960, 390×844) all verified by screenshot with no black bars and no right rail; the native `--app` window screenshot verifies full-bleed fill. Regression: Node **274/274** (new `tests/app-layout.test.mjs` 7 checks), Rust **44/44**, API 29/29, embed 14/14, standalone app 19/19, real host 24/24, npm package 5/5, Android §15 7/7, slow gateway 7/7, real `gpt/auto` standalone 7/7 + embedded 8/8.
-- Standalone redesign acceptance (2026-12-18): `cargo build --release` rebuilt (3,262,464 B) and the new binary restarted the Android 18099 service; `node scripts/minify-web.mjs` rebuilt dist (index 42,924 B). New-build FPS sampling (`?app=1`): idle 3 runs 59.91/59.66/59.70 (mean 59.76), AI fake+dry-run 3 runs 59.90/59.60/59.67 (mean 59.72). Empty state verified via a CDP-injected offline WS stub: overlay "连接断开，正在重连…", `ambient` opacity 0, toolbar still 272×76 in two rows, full-screen dark gradient with no black blocks. The iPhone 13 was offline over USB this round (`list` → `ios (none)`), so no old screenshot was recycled; only clearly labelled 8+7 layout previews with `data-platform="ios"` on the new Android build frames were produced.
+- Android device (2026-12-18 third round, `ONEPLUS A6000`): a frameless self-built WebView2 standalone window; the picture adapts to the device aspect ratio and fills the content area; the title bar is custom-drawn (device name + status dot + settings/minimize/maximize/close), and the toolbar defaults to a collapsed semi-circle button that opens into a draggable overlay; `?embed=1` stays picture-only. Real-device interaction: no native title bar (`style 0x960B0000`, `frameless:true`, `cornerPreference:2`); title-bar drag, double-click maximize/restore, minimize (`IsIconic=true`), close, and four-edge resize (383×830 → 441×880) all work; the toolbar starts as the semi-circle only, opens at a drag to (31,150) persisted to `pb.dock`, stays after reload, and collapses on Esc; while collapsed, tapping the phone Dock "phone" icon moves focus from `net.oneplus.launcher` to the dialer; on-top, remember-window, AI entry and version info all verified. Regression: `npm test` **281/281**, `cargo test --release` **47/47** (the first run failed on stale `%TEMP%` `phonebeam-debug-test-*` / `phonebeam-mem-test-*` directories; after cleanup all green), API 29/29, embed 14/14, standalone app 19/19, real host 24/24, npm package 5/5, Android §15 7/7, slow gateway 7/7, real `gpt/auto` standalone 7/7 + embedded 8/8.
+- Third-round standalone acceptance (2026-12-18): release binary **3,567,616 B** (3.40 MiB; +271,360 B / +8.2% vs the previous Chrome `--app` baseline 3,296,256 B, ≤3.5 MiB); `src/web/dist` index.html 58,008 B, embed.js 15,001 B, total **73,009 B** (AI JS loaded on demand from `src/web/ai/*`). FPS (`?app=1`, 12×1s sampling, continuous adb swipes): idle avg **59.82** (sd 0.54, min 58.8), AI fake provider + dry-run avg **59.38** (sd 3.95, min 52.7); vs the previous baseline 59.76 idle / 59.72 AI, idle +0.1%, AI −0.57%. The iPhone was online over USB this round (iOS 27.0, port 18098); five real-device screenshots (main/open/dragged/settings/Esc-collapsed) are in the table above; no old iPhone screenshot was recycled.
 - Multi-device: with Android and iPhone connected, bare `phonebeam` lets the outer Node CLI list both and wait for input; entering `2` selects the iPhone and opens the standalone windows; running the Rust core directly with multiple devices prints the device table and exits with code 2 without reading stdin.
-- iOS device historical baseline (pre-redesign, iPhone 13, iOS 27.0; not retested in this round because USB was offline): HEVC `hvc1.1.C0000006…` 1170×2532 decodes; the standalone window automatically switches to iOS control-bar buttons (soft keyboard / wake / paste; mute / rotate / notifications / quick settings hidden); volume, text input, and PNG screenshot download all succeed; idle ~20 fps (standby cadence, UI shows "still"), continuous horizontal swipes measured 49–57 decoded fps (mean 50); earlier direct-WS steady 59–61 fps.
+- iOS device historical baseline (pre-redesign, iPhone 13, iOS 27.0): HEVC `hvc1.1.C0000006…` 1170×2532 decodes; the standalone window automatically switches to iOS control-bar buttons (soft keyboard / wake / paste; mute / rotate / notifications / quick settings hidden); volume, text input, and PNG screenshot download all succeed; idle ~20 fps (standby cadence, UI shows "still"), continuous horizontal swipes measured 49–57 decoded fps (mean 50); earlier direct-WS steady 59–61 fps. In the third round (2026-12-18) the iPhone was online over USB (iOS 27.0, port 18098); the frameless window, title bar, collapsed dock toolbar and settings panel were all verified on the real device.
 - Embedding: `?embed=1` and the `<phone-beam>` custom element (including the legacy `<phone-bridge>` alias) decode video in Chromium; `startPhoneBeam` / the packed CLI were tested in a temporary project; importing the npm package's `phonebeam/embed.js` via an import map streams frames and lazy-loads `/ai.js`.
 - Embedding display fix (2026-12-18): fixed the component's default height collapse (`contain:strict` with no default ratio made hosts see only a black strip), empty `document.currentScript` under `<script type="module">`/bundled scripts (broke WS derivation and `createAI`), wrong `/assets/ws` inference when a host self-hosts `embed.js`, and silent retry loops when CSP `connect-src` blocks WebSocket. Regression: Node 267/267 at the time (274/274 after the redesign), Rust 44/44, API 29/29, embed 14/14, standalone app 19/19, real-host E2E 24/24 (1440×960 and 480×900 narrow), npm-package-form E2E 5/5, Android §15 7/7 + slow-gateway 7/7, iPhone §15 16/16; decoding also works in Chrome without the autoplay flag (`decoded>0`).
 - Real-model regression (2026-12-18, `gpt/auto` on the local test gateway; test config and keys are not committed): directly confirmed OpenAI Chat Completions SSE streaming HTTP 200 and `image_url` vision (accurate coordinates on a real phone screenshot); Android standalone **7/7** (19.3s), Android embedded **8/8** (59.7s), iPhone standalone **4/4** (36.1s), iPhone embedded **5/5** (90.5s), all with real screenshots + real multi-step model actions and no denied steps. The gateway wrapped vision JSON as `<escape>{...}</escape>`; `parseVisionPoint` now extracts the first balanced JSON object and rejects `null` coordinates (covered by a new unit test). The earlier `runcomputer/...` 502 was not reused or counted as acceptance.
@@ -411,8 +464,9 @@ Known limits:
 
 - **Android screen-off**: with the screen locked/Doze, the adb tunnel may time out (os error 10060); keep the screen on or run `adb shell svc power stayon usb`. Gestures cannot unlock a numeric PIN lock screen; that's normal system behavior.
 - **iOS first connection**: automatic DDI installation can be slow (120s timeout applied); keep the phone unlocked. If the iPhone has not trusted the computer, `list` still shows it with state `unpaired`.
-- **Standalone window and force-kill**: `q` / `Ctrl+C` broadcasts `ended`, so the standalone window closes itself and the throw-away profile is deleted. If the process is killed abruptly, the window stays showing reconnect; close it and the next launch cleans stale profiles. If Chrome/Edge is unavailable it falls back to the default browser tab (same cohesive UI).
+- **Standalone window and force-kill**: `q` / `Ctrl+C` broadcasts `ended`, so the standalone window closes itself and the throw-away profile is deleted. If the process is killed abruptly, the window stays showing reconnect; close it and the next launch cleans stale profiles. If WebView2 is unavailable or window creation fails it falls back to the Chrome `--app` path; if neither works it falls back to the default browser tab (same cohesive UI).
 - **Multiple monitors**: the window is centered in the primary display's work area (automatically clear of the taskbar); drag it to another display if you prefer.
+- **Multiple instances on one machine**: if another host program embedding this binary runs on the same machine (it ships its own `phonebeam.exe`), it may periodically spawn its own capture process to grab the same ADB device and minimize other `phonebeam.exe` windows, interrupting the stream and putting windows into iconic state. Run multiple instances with a different port / file name; during acceptance, kill the other capture child process by exact command-line match and copy this program to a different file name to avoid the conflict.
 - **macOS / Linux**: the Rust source includes browser lookup for these platforms, but the npm package currently bundles only the Windows x64 binary; build from source and put it on `PATH` or set `PHONEBEAM_EXE`.
 - **iOS rotation**: iOS does not support programmatic screen rotation; the Rotate button is shown on Android only.
 
