@@ -23,10 +23,10 @@ use crate::session::{DeviceEntry, Hub};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Padding reserved inside the standalone window around the framed phone picture:
-/// 12 px on the left/top/bottom, and 62 px on the right for the floating control capsule.
-const FRAME_PAD_X: u32 = 74;
-const FRAME_PAD_Y: u32 = 24;
+/// The standalone window is sized to the device aspect ratio with no inner framing:
+/// the picture fills the whole content area and the 2-row dock floats over its bottom edge.
+const FRAME_PAD_X: u32 = 0;
+const FRAME_PAD_Y: u32 = 0;
 /// Chromium outer-frame overhead (window border + title bar).
 const CHROME_FRAME_X: u32 = 16;
 const CHROME_FRAME_Y: u32 = 36;
@@ -625,9 +625,10 @@ fn work_area() -> (i32, i32, u32, u32) {
     (0, 0, 1600, 900)
 }
 
-/// Opens one compact standalone window: a softly framed phone picture on a dark ambient backdrop
-/// with a floating pill-shaped control capsule inside the window (Chrome/Edge app mode, no address
-/// bar/tabs). Falls back to the default browser.
+/// Opens one edge-to-edge standalone window: the phone picture fills the whole content area at
+/// its native aspect ratio (an ambient blurred copy fills any leftover space, never flat black),
+/// with a 2-row frosted control dock floating over the bottom of the picture (Chrome/Edge app
+/// mode, no address bar/tabs). Falls back to the default browser.
 fn open_window(url: &str, port: u16, w: u32, h: u32, rotation: u32) {
     let main_url = format!("{url}?app=1");
     let (mut dw, mut dh) = (w.max(1) as f64, h.max(1) as f64);
@@ -635,7 +636,7 @@ fn open_window(url: &str, port: u16, w: u32, h: u32, rotation: u32) {
         std::mem::swap(&mut dw, &mut dh);
     }
     let (wx, wy, sw, sh) = work_area();
-    let win_h = sh.saturating_sub(12).min(880).max(420);
+    let win_h = sh.saturating_sub(12).min(960).max(420);
     let phone_h = win_h.saturating_sub(FRAME_PAD_Y + CHROME_FRAME_Y).max(320) as f64;
     let phone_w = (phone_h * (dw / dh)).round().clamp(180.0, 900.0) as u32;
     let win_w = phone_w + FRAME_PAD_X + CHROME_FRAME_X;
