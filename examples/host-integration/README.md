@@ -125,9 +125,6 @@ frame-src   http://127.0.0.1:18099;   /* 使用 iframe 时 */
   因此不受浏览器自动播放手势策略限制。
 - **Shadow DOM**：组件样式封装在 Shadow DOM 内；宿主只需要管好 `<phone-beam>` 自身的外部尺寸。
 
-## 验收截图
+## 验收说明
 
-- `docs/screenshots/embed-host-1440x960.png` — 1440×960 宿主页面（Web Component + iframe 同时显示）
-- `docs/screenshots/embed-host-480x900.png` — 480×900 窄容器布局（Web Component）
-- `docs/screenshots/embed-host-480x900-iframe.png` — 480×900 窄容器布局（滚动到 iframe）
-- `docs/screenshots/embed-iframe-pure-430x900.png` — `?embed=1&app=1` 直接打开，纯画面无任何 chrome
+本示例已在真实 Chromium 下逐视口验收（1440×960 宿主页面同时显示 Web Component + iframe；480×900 窄容器下 Web Component 与 iframe 两种布局；`?embed=1&app=1` 直接打开为纯画面无任何 chrome）；验收用的临时产物不入库，仓库内不保存任何真机或宿主截图。
