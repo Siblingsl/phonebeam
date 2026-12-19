@@ -7,9 +7,13 @@
 //!
 //! * strip `WS_CAPTION` / `WS_THICKFRAME` / `WS_BORDER` and switch to `WS_POPUP`, so no title
 //!   bar or system buttons are drawn and the page owns the whole window;
-//! * ask DWM for rounded corners, no border colour and a frame extension (shadow);
-//! * the page draws its own title bar/buttons and asks us to run the native move loop
-//!   (`WM_NCLBUTTONDOWN` + `HTCAPTION`) or to change the window rect (edge resizing);
+//! * tell DWM not to round the corners, to draw no border colour and to extend no frame, so the
+//!   client area is the whole window rectangle (content is flush with every outer edge, no
+//!   translucent ring around the page);
+//! * the page draws its own title bar/buttons and drives the window rect itself: dragging the
+//!   title bar or an edge/corner resize grip measures screen coordinates in the page and posts
+//!   `POST /window/rect` (physical pixels); no Win32 move loop is needed, so it works the same
+//!   way for the native WebView2 shell and the Chromium fallback;
 //! * always-on-top and "remember window position/size" are applied through real Win32 calls
 //!   and persisted in `%LOCALAPPDATA%\PhoneBeam\window.json`; the remembered rect is never
 //!   taken from an iconified window (Windows parks those at -32000,-32000 with a tiny rect).
@@ -295,16 +299,11 @@ pub fn command(path: &str, body: &[u8]) -> (u16, Value) {
             }
             (200, json!({ "ok": true, "remember": on }))
         }
-        "drag" => {
-            let hit = req.get("hit").and_then(Value::as_str).unwrap_or("caption");
-            match hit_code(hit) {
-                Some(code) => {
-                    start_native_drag(hwnd, code);
-                    (200, json!({ "ok": true, "hit": hit }))
-                }
-                None => (400, json!({ "ok": false, "error": "unknown hit target" })),
-            }
-        }
+        // NOTE: there is deliberately no `/window/drag` verb. A cross-thread
+        // ReleaseCapture() + SendMessageW(WM_NCLBUTTONDOWN, HTCAPTION) never captured the mouse
+        // (ReleaseCapture only acts on the thread owning the capture, and the WebView2 child
+        // window owns it), so dragging the title bar is done in the page: it posts the new
+        // physical rect through `/window/rect` on every pointermove.
         "rect" => {
             let x = req.get("x").and_then(Value::as_i64).unwrap_or(0) as i32;
             let y = req.get("y").and_then(Value::as_i64).unwrap_or(0) as i32;
@@ -331,28 +330,6 @@ fn clamp_rect(hwnd: isize, x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i3
     (x, y, w, h)
 }
 
-fn hit_code(hit: &str) -> Option<isize> {
-    Some(match hit {
-        "caption" => 2,     // HTCAPTION
-        "left" => 10,       // HTLEFT
-        "right" => 11,      // HTRIGHT
-        "top" => 12,        // HTTOP
-        "top-left" => 13,   // HTTOPLEFT
-        "top-right" => 14,  // HTTOPRIGHT
-        "bottom" => 15,     // HTBOTTOM
-        "bottom-left" => 16,// HTBOTTOMLEFT
-        "bottom-right" => 17,// HTBOTTOMRIGHT
-        _ => return None,
-    })
-}
-
-fn start_native_drag(hwnd: isize, code: isize) {
-    let _ = std::thread::Builder::new().spawn(move || unsafe {
-        sys::ReleaseCapture();
-        sys::SendMessageW(hwnd as _, 0x00A1, code as _, 0);
-    });
-}
-
 // ---------------------------------------------------------------- win32
 
 #[cfg(windows)]
@@ -370,9 +347,7 @@ mod sys {
         pub fn ShowWindow(h: isize, cmd: i32) -> i32;
         pub fn IsZoomed(h: isize) -> i32;
     pub fn IsIconic(h: isize) -> i32;
-        pub fn SendMessageW(h: isize, msg: u32, w: isize, l: isize) -> isize;
         pub fn PostMessageW(h: isize, msg: u32, w: isize, l: isize) -> i32;
-        pub fn ReleaseCapture() -> i32;
         pub fn SetForegroundWindow(h: isize) -> i32;
         pub fn BringWindowToTop(h: isize) -> i32;
         pub fn MonitorFromWindow(h: isize, flags: u32) -> isize;
@@ -433,7 +408,7 @@ const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_FRAMECHANGED: u32 = 0x0020;
 const DWMWA_CORNER_PREFERENCE: u32 = 33;
 const DWMWA_BORDER_COLOR: u32 = 34;
-const DWMWCP_ROUND: i32 = 2;
+const DWMWCP_DONOTROUND: i32 = 1;
 const DWMWA_COLOR_NONE: i32 = 0xFFFF_FFFEu32 as i32;
 
 struct FindCtx<'a> {
@@ -509,7 +484,12 @@ fn apply_frameless(hwnd: isize) {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
-        let corner: i32 = DWMWCP_ROUND;
+        // Full-bleed window: no DWM rounded-corner cut-out, no border and no frame extension.
+        // Together with `with_undecorated_shadow(false)` in desktop.rs (tao otherwise reserves
+        // ~9px left/right/bottom and 1px top as invisible shadow insets via WM_NCCALCSIZE),
+        // the client area is exactly the window rectangle and the page's pixels reach every
+        // outer edge — there is no translucent/half-painted ring around the content.
+        let corner: i32 = DWMWCP_DONOTROUND;
         sys::DwmSetWindowAttribute(
             hwnd,
             DWMWA_CORNER_PREFERENCE,
@@ -523,8 +503,7 @@ fn apply_frameless(hwnd: isize) {
             &border as *const _ as *const core::ffi::c_void,
             4,
         );
-        // 1px frame extension keeps the DWM drop shadow on a caption-less window.
-        let margins = sys::MARGINS { left: 1, right: 1, top: 1, bottom: 1 };
+        let margins = sys::MARGINS::default(); // {0,0,0,0}: explicitly remove any frame extension
         sys::DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 }
@@ -654,24 +633,6 @@ mod tests {
     #[test]
     fn title_prefix_is_stable() {
         assert_eq!(title_prefix(18099), "PhoneBeam #18099");
-    }
-
-    #[test]
-    fn hit_codes_cover_every_edge() {
-        for (name, code) in [
-            ("caption", 2),
-            ("left", 10),
-            ("right", 11),
-            ("top", 12),
-            ("top-left", 13),
-            ("top-right", 14),
-            ("bottom", 15),
-            ("bottom-left", 16),
-            ("bottom-right", 17),
-        ] {
-            assert_eq!(hit_code(name), Some(code), "{name}");
-        }
-        assert_eq!(hit_code("nope"), None);
     }
 
     #[test]
