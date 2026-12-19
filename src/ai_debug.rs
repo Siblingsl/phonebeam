@@ -206,8 +206,10 @@ mod tests {
     use super::ai_config;
     use serde_json::json;
 
-    fn temp_root() -> PathBuf {
-        std::env::temp_dir().join(format!("phonebeam-debug-test-{}", std::process::id()))
+    // Unique per test: sharing one pid-based directory let one test's leftover files (or the
+    // retention test's remove_dir_all) fail the other tests depending on scheduling.
+    fn temp_root(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("phonebeam-debug-test-{}-{label}", std::process::id()))
     }
 
     fn enable_temp_config(
@@ -225,7 +227,8 @@ mod tests {
     fn disabled_writes_no_directory() {
         let _guard = ai_config::TEST_ENV_LOCK.lock().unwrap();
         std::env::remove_var("PHONEBEAM_AI_CONFIG");
-        let root = temp_root();
+        let root = temp_root("disabled");
+        let _ = fs::remove_dir_all(&root);
         std::env::set_var("PHONEBEAM_AI_CONFIG", root.join("ai.json"));
         ai_config::save_config(&json!({ "configured": false })).unwrap();
         assert!(!ai_config::debug_artifacts_enabled());
@@ -237,7 +240,7 @@ mod tests {
 
     #[test]
     fn enabled_writes_named_artifacts() {
-        let root = temp_root();
+        let root = temp_root("enabled");
         let (_g, _root) = enable_temp_config(&root);
         let store = DebugStore::with_root(root.clone());
         let p = store.write("run-1", "step-01-before.jpg", &[0xff, 0xd8, 0xff]).unwrap();
@@ -250,7 +253,7 @@ mod tests {
 
     #[test]
     fn rejects_path_traversal_in_filename_and_run_id() {
-        let root = temp_root();
+        let root = temp_root("traversal");
         let (_g, _root) = enable_temp_config(&root);
         let store = DebugStore::with_root(root.clone());
         for bad in ["../escape.json", "..\\escape.json", "sub/dir.txt", "/abs.txt"] {
@@ -271,7 +274,7 @@ mod tests {
 
     #[test]
     fn rejects_secret_bearing_text_artifacts() {
-        let root = temp_root();
+        let root = temp_root("secret");
         let (_g, _root) = enable_temp_config(&root);
         let store = DebugStore::with_root(root.clone());
         for bad in [
@@ -290,7 +293,7 @@ mod tests {
 
     #[test]
     fn retention_keeps_newest_runs_only() {
-        let root = temp_root();
+        let root = temp_root("retention");
         let (_g, _root) = enable_temp_config(&root);
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
