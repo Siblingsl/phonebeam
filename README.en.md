@@ -169,7 +169,7 @@ Bare `phonebeam` enables `--window` by default. The standalone version uses a se
 2. **Remember window position and size**: `POST /window/remember {value}`, persisted to `%LOCALAPPDATA%\PhoneBeam\window.json`; the next launch opens with the saved outer-frame rectangle (client area == outer rectangle, so no insets need subtracting). Iconic-state fake rectangles (`-32000,-32000` / 199×34) are filtered out on save (`usable_rect()` + `IsIconic`, with a fallback check in `save_rect`).
 3. **AI service config**: button that lazily loads `/ai.js` and then opens the AI settings panel (shared `async function ensureAIPanel()`; opens after mounting; on failure toasts "AI 模块加载失败").
 4. **Shortcuts help**: Esc collapses toolbar/back, Backspace deletes, Enter confirms, wheel scrolls, right-click back, double-click title bar maximizes, volume buttons press-and-hold for continuous adjustment.
-5. **Version info**: live `PhoneBeam v0.1.0 · port · window handle · window style · frameless yes/no · corner preference <DWM enum value>` (fixed at `1` = `DWMWCP_DONOTROUND` after the outer-frame fix) `· device name`.
+5. **Version info**: live `PhoneBeam v<version> · port · window handle · window style · frameless yes/no · corner preference <DWM enum value>` (fixed at `1` = `DWMWCP_DONOTROUND` after the outer-frame fix) `· device name`. `<version>` comes from `/window/info`'s `version` (compile-time `CARGO_PKG_VERSION`); `package.json`, `Cargo.toml` and `Cargo.lock` are kept in sync by `scripts/set-version.mjs`, and the publish workflow bumps all three to the same version before building, so `phonebeam version`, `/window/info` and the settings panel report the exact npm release version.
 
 ### Embed and tab mode are unaffected
 
