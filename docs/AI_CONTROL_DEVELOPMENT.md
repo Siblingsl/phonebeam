@@ -1632,4 +1632,54 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 - **现象**：15:25–15:26 用 v0.1.12 的 iOS 独立窗口两次起流正常（HEVC 1170×2532，277 / 455 帧），约 5–15 s 后报 `ios session: iOS screen stream: the device stopped sending the screen`（`vendor/zenlink-apple/src/mirror.rs` 的 8 s 静默超时 `SILENCE`）并退出。
 - **排查**：时段内 `Win32_Process` 查到两个 OPS Desktop 自带的 `phonebeam.exe`（pid 7676 / 15464，非本仓库测试实例）同时在线，之后自然退出（未杀用户进程）；`phonebeam list` 始终列出 iPhone `00008110-000110340E6B801E`（`usb`，Apple Mobile Device Service 运行中），Windows 上无 usbmuxd 独立进程（由 AppleMobileDeviceService 承担）。
 - **复测**：15:58 起用同一 v0.1.12 构建重启 iOS 窗口（端口 18098）：`/health` 连续 streaming、约 30 fps（45 s 1,358 帧；350 s 10,679 帧；374 s 11,406 帧），期间 PrintWindow 抓帧与真实鼠标标题栏拖动（+60,+40 CSS → +75,+50 物理 px，误差 0）均不再中断；`/window/info`：`rect 590,6 355×804` == `client 355×804 @dpr 1.25`、`frameless:true`、`cornerPreference:1`、`style:0x960B0000`。
-- **结论**：停发与同一 iPhone 上的并发占用（OPS 自带实例）或当时设备端状态有关，非本仓库代码缺陷；8 s 静默检测行为正确。未新增自动重连：设备主动停发（如锁屏）时按既有设计报错并结束会话。
+- **结论**：停发与同一 iPhone 上的并发占用（OPS 自带实例）或当时设备端状态有关，非本仓库代码缺陷；8 s 静默检测行为正确。v0.1.13 时未新增自动重连：设备主动停发（如锁屏）时按既有设计报错并结束会话；v0.1.14 起改为会话内自动重连（见 §24）。
+
+
+## 24. 2026-12-19 iOS 断流自动重连（v0.1.14）
+
+### 24.1 现象与目标
+
+- **现象（v0.1.13 及更早）**：`src/ios.rs` 的 `spawn`/`run` 在 `mirror::stream` 返回错误（最常见为 `the device stopped sending the screen`——`vendor/zenlink-apple/src/mirror.rs` 的 8 s 静默超时，以及 link/DDI 错误、orientation watcher 结束、stream 提前结束）时直接发布 `Error` + `End`，前端收到 `ended` 关闭窗口、进程结束。iPhone 锁屏、短暂被其它投屏程序/OPS 自带实例占用、或用户切走画面后，窗口直接消失，必须重开进程。
+- **目标**：会话内自动重连。保持 HTTP/WS 服务与输入通道存活；断流期间显示「重连中」；恢复后自动刷新解码配置与画面、控制输入继续有效；只有明确停止/退出或不可恢复时才结束会话。
+
+### 24.2 后端设计（`src/ios.rs`）
+
+- **状态机（纯逻辑，可单测）**：`const RETRY_DELAYS_MS: [u64; 4] = [1000, 2000, 4000, 5000]`；`fn retry_delay(failures: u32) -> Duration`（取值后固定在 5 s 封顶）；`enum AttemptOutcome { Closed(String), Failed { error: String, published: bool } }`（`published` = 本次 attempt 是否发布过 `Config`）；`#[derive(Default)] struct ReconnectPolicy { ever_ready: bool, failures: u32 }` 的 `on_outcome` 返回 `enum NextStep { End(String), Fatal(String), Retry { delay, detail } }`：
+  - `Closed`（输入通道关闭）→ `End`（会话正常结束，`Ok(reason)`）；
+  - `Failed { published: true }` → `ever_ready = true`、`failures = 0` → 回退 `retry_delay(failures)`、`attempt = failures + 1`、`failures += 1`；
+  - `Failed` 且 `!ever_ready`（首次连接从未出过画面）→ `Fatal`（保持旧行为 `Err` → `Error` + `End`，CLI 尽快退出并暴露未信任/未解锁/DDI 失败）；
+  - 一旦出过画面后失败 → 永远走 `Retry`，**无次数上限**，退避序列 1s → 2s → 4s → 5s → 5s → …
+  - `fn reconnect_detail(error, delay, attempt)` 生成 `stream interrupted ({error}); keep the iPhone unlocked and awake on the Home Screen, close any other screen-mirroring app using the same device, then wait — retrying in {n}s (attempt {k})`。
+- **会话循环 `run(hub, mut input_rx, args, ready: &mut Option<oneshot::Sender<()>>)`**：先发 `Status connecting`；`loop { attempt(&hub, &mut input_rx, &udid, ready).await }` → `policy.on_outcome`：`End → Ok(reason)`；`Fatal → Err(error)`；`Retry → log::warn!("ios session: {detail}")` + `hub.publish(Status { state: "reconnecting", detail })` + `tokio::time::sleep(delay)`。`input_rx` 只以 `&mut` 借给 attempt（不 move），断流期间到达的控制消息留在 `mpsc::unbounded_channel` 队列里，下一次 attempt 的 `input_fut` 继续 `recv` → 不丢，恢复后照常执行。
+- **单次尝试 `async fn attempt(...) -> AttemptOutcome`**：`tokio::time::timeout(15s, Link::usb(udid))`（错误/超时 → `Failed { published: false }`）；读取设备信息 / 是否 iPad / 缺 DDI 时发 `Status preparing` 并 `timeout(120s, ensure_ddi)`；`l.screen().await`；`Hid::new(l.adapter.clone(), l.rsd.clone(), ipad)`；新的 `key = Arc::new(AtomicBool::new(true))`；`let published = Cell::new(false)`；`watch::orientation(...)` pin；`input_fut` 循环 `input_rx.recv()` → `ios_input(...)`（成功清错误，失败发 `Error` 但不结束会话）；`video_fut` 里 `last_desc` 每次 attempt 重新为空，因此新流首个参数集必发新的 `Config`（`published = true`；`if let Some(tx) = ready_slot.take() { tx.send(()) }` 只触发一次 `ready`；随后 `Frame`）。`tokio::select!` 监听三方：`video_fut` 结束/报错（`"iOS screen stream ended"` / `"iOS screen stream: {e}"`）、`orientation` 结束（`"iOS orientation watcher ended"`）、`input_fut` 结束（`Closed("input channel closed")`）→ `Failed { error, published }`。link / hid / orientation / 两个 future 都是 attempt 局部变量，返回即 drop，不新增 `spawn` 任务，重连循环里不泄漏旧资源、不阻塞 UI 线程（`run` 仍是会话线程上的 async 任务）。
+- **watchdog 尝试与移除**：最初的实现额外加了 10 s 无画面 watchdog；真机测试发现 iPhone 停在静止主屏时 DisplayService 会暂停发帧（只继续发 RTCP 保活； vendor 的 8 s 静默检测因此不会触发），watchdog 会让会话每 ~15–20 s 抖动重连一次。最终版**删除 watchdog**（`Instant` 与相关单测一并移除），只依赖 vendor 的静默错误、link/DDI 错误、orientation 结束与输入通道关闭触发重连。
+- **Hub / 服务端**：`src/session.rs` 的 `Hub` 新增 `status_detail: Mutex<String>`，发布 `Status { state, detail }` 时同步记录；`/health` 在 `reconnecting` 时 `state: "reconnecting"`、`error: null` 且保留上一次 `config`。`src/server.rs` 的 `ws_client` 在握手摘要里若 `state == "reconnecting"` 先发这条 `Status`（而不是旧 `config` 或 `waiting`），新连上的客户端也能看到重连提示。
+
+### 24.3 前端
+
+- `src/web/index.html`（独立窗口 `?app=1`）：`.dot.warn { background:#f59e0b; }`，`setState` 对 `reconnecting` 使用 `dot warn`；`status` 消息在 `state === 'reconnecting'` 时 `setState('reconnecting', '重连中…')` 并 `showOverlay('连接中断，正在重连…\n' + detail)`；`config` 消息 `configureDecoder(msg); layout(); if (state.ready) showOverlay('');` —— 新配置到达后自动清除 overlay 并恢复 `streaming`（`setState('streaming', '串流中')`）。只有 `ended` 才会关闭窗口的逻辑未改。
+- `src/web/embed.js`（`?embed=1` 与 `<phone-beam>`）：`status reconnecting` 显示同一 overlay 文本，`config` 后 `_setOverlay('')`；不引用也不加载 `/ai.js`。
+- `node scripts/minify-web.mjs` 重压 `src/web/dist`（index.html 59,489 B、embed.js 15,115 B，合计 74,604 B），`npm/embed.js` 与 dist 字节一致。
+
+### 24.4 单测与静态守卫
+
+- `src/ios.rs` 6 个：`retry_delay_backs_off_and_caps_at_five_seconds`（0..6 → 1000/2000/4000/5000/5000/5000/5000 ms）、`first_failure_before_any_picture_is_fatal_and_not_retried`、`stream_failure_after_a_picture_retries_with_exponential_backoff`（含 detail 文案与 attempt 5 → 5 s 断言）、`a_recovered_stream_resets_the_backoff`、`closed_input_ends_the_session_instead_of_retrying`、`#[tokio::test] a_failed_attempt_keeps_the_input_receiver_and_queued_commands`（select 取消借用 `input_rx` 的 input future 后 `try_recv` 仍拿到排队消息）。
+- `src/session.rs` 新增 `reconnecting_status_is_tracked_and_keeps_the_last_config`（`reconnecting` 后 `state`/`status_detail`/保留旧 `config`/`health` 显示 `reconnecting` 且 `error: null`；新 `Config` 后回到 `streaming`）。
+- `tests/ios-reconnect.test.mjs` 6 项静态守卫：退避常量与 detail 文案、`input_rx: &mut ...` 借用与 `ready_slot.take()` 唯一、重试分支不出现 `Error`/`End`、6 个 Rust 测试存在、index.html 与 embed.js 的 reconnecting/config 处理与不关窗不加载 AI、dist 与 `npm/embed.js` 同步且已压缩。
+- 顺带修复既有偶发：`src/ai_debug.rs` 的测试共用同一 `phonebeam-debug-test-<pid>` 临时目录，测试调度顺序不同时会互相踩目录（`disabled_writes_no_directory` 约 1/15 概率失败并毒化 `TEST_ENV_LOCK` 连锁 12 个失败）。改为 `temp_root(label)` 每个测试独立目录，修复后连续 20 次全量 `cargo test --release` 54/54 全绿。
+
+### 24.5 真机实测（iPhone 13，iOS 27.0，HEVC 1170×2532；验收截图仅存系统临时目录并已删除，不入库）
+
+- **构建**：本地 `target/release/phonebeam.exe`（0.1.13，3,568,128 B）独立窗口 `ios --udid 00008110-000110340E6B801E --port 18098 --window`，解锁亮屏启动后持续 `streaming`。
+- **人为制造断流的方法**：启动第二个 `phonebeam.exe ios --udid … --port 18097`（不带 `--window`）短暂占用同一台 iPhone 后退出，原实例的 DisplayService 流被抢占而停发。
+- **观测（最终无 watchdog 构建）**：断流前 `streaming frames=2366`；第二实例起来后约 8.8 s 会话 `streaming → reconnecting`（frames 2395，`error` 为 `null`）；页面状态 `{"state":"reconnecting","ready":true,"gen":5,"err":null,"ovHidden":false,"dot":"dot warn","ab":"重连中…"}`，overlay 文本以 `连接中断，正在重连…` 开头并带完整 detail（`stream interrupted (iOS screen stream: the device stopped sending the screen); keep the iPhone unlocked and awake on the Home Screen, close any other screen-mirroring app using the same device, then wait — retrying in 1s (attempt 1)`）；约 1 s 后首次退避重试成功（约 10.3 s 回到 `streaming`，frames 2413）；停掉第二实例后 `streaming` 持续（恢复后 frames 2638 → +3 s 2811，`uptime` 120 s，`err: null`），页面 `{"state":"streaming","ready":true,"frames":2769,"decoded":2752,"gen":6,"err":null,"ovHidden":true,"dot":"dot ok","ab":"串流中"}`。进程与窗口全程未关闭；错误日志为 `WARN phonebeam::ios: ios session: stream interrupted (...); … retrying in 1s (attempt 1)` 后接 `INFO zenlink_apple::mirror: screen: RTP stream <新 ssrc>`。
+- **60 s 持续占用对抗**：占用期间会话共自动重连 4 次（`frameGeneration` 递增到 5），占用结束后稳定 `streaming`。
+- **恢复后 HID**：恢复后发 `{"type":"tap","x":0.14,"y":0.94}`（Dock 电话图标，打开电话 App）再发 `{"type":"key","name":"home"}` 回主屏，取窗口像素比对：A→B 84.2%（24,612/29,232）、B→C 84.2%（24,605/29,232）、A→C 0.1%（16/29,232）；`/health` frames=6676、keyframes=16、err=null。另在早先带 watchdog 的中间构建上验证过 `key lock` → `reconnecting` → 重连期间排队的 `wake` 恢复后生效（gen 1→2，tap/home 像素差 84.1% / 84.0% / 4.6%）。
+- **真机行为发现**：① 主屏静止时 iPhone DisplayService 暂停发帧（约 10–40 s 仅 RTCP，再突发），所以**没有**画面 watchdog，静止时画面冻结但状态保持 `streaming`，不触发重连，点亮/滑动/切到有动画的 App 即自然恢复（打开微博时持续 60 fps）；② 通过 HID 发 `lock` 键在当前环境未真正触发锁屏（健康检查始终 `streaming`，仅出现静止暂停）；③ 该 iPhone 窗口在截图脚本 `Raise` 后曾被最小化，用 Win32 `ShowWindow(SW_RESTORE)` + `SetWindowPos` 恢复（与产品代码无关）。
+- **Android 回归（新构建 0.1.13，ONEPLUS A6000，端口 18099）**：`/window/info` `version: 0.1.13`、`shell: native`、`rect == client` 586,6 363×804、`frameless: true`、`cornerPreference: 1`、`minimized: false`；`/health` streaming；headless Chrome（CDP 9223）E2E：`embed-test` **14/14**、`app-test`（独立版）**19/19**。Android 代码路径未改。
+
+### 24.6 已知外部不可变限制（不回改、不 unpublish）
+
+- 旧 npm 版本（≤0.1.12）tarball 内的 `phonebeam.exe version` 仍输出 `phonebeam 0.1.0`，其内嵌 README 文本也停留在旧版；已发布 tarball 不可变，不回改、不 unpublish。0.1.13 起版本号由 `scripts/set-version.mjs` 与发布工作流统一到 npm 版本（§22），0.1.14 由 CI 构建并校验 `exe version` 后发布。
+- GitHub 对旧 commit SHA 页面/raw/API 的缓存（含历史重写前旧 SHA 的截图残留缓存）无法由本仓库清除，只能随缓存自然过期；重写前已被 fork / 克隆 / 缓存保留的旧提交对象同样无法回收。
+- 静止主屏画面冻结（仅 RTCP 保活）是 iOS 显示服务行为，本程序保持 `streaming` 不重连；首次连接（从未出画）失败仍是致命错误并退出；重连无次数上限、5 s 封顶持续重试直到恢复或进程退出。
