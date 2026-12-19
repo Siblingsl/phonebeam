@@ -65,6 +65,24 @@ fn run(
     }
 }
 
+/// A plain (undecorated) tao window builder with tao's "undecorated shadow" insets switched off.
+///
+/// tao 0.34 keeps invisible shadow insets for undecorated windows on Windows: `WM_NCCALCSIZE`
+/// shrinks the client area by `calculate_insets_for_dpi()` (~9px left/right/bottom, 1px top).
+/// Combined with our own frameless style (no `WS_THICKFRAME`) that leftover non-client ring is
+/// never painted — it shows up as a translucent frame around the page. Disabling it makes the
+/// client area equal to the window rectangle, so the page reaches every outer edge.
+#[cfg(windows)]
+fn plain_window_builder() -> tao::window::WindowBuilder {
+    use tao::platform::windows::WindowBuilderExtWindows;
+    tao::window::WindowBuilder::new().with_undecorated_shadow(false)
+}
+
+#[cfg(not(windows))]
+fn plain_window_builder() -> tao::window::WindowBuilder {
+    tao::window::WindowBuilder::new()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build(
     url: String,
@@ -80,7 +98,6 @@ fn build(
     use tao::dpi::{PhysicalPosition, PhysicalSize};
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::ControlFlow;
-    use tao::window::WindowBuilder;
 
     // The shell lives on its own thread (the process main thread runs the streaming runtime), so
     // tao must be told explicitly that creating the loop off the main thread is intended.
@@ -93,10 +110,13 @@ fn build(
     };
     #[cfg(not(windows))]
     let event_loop = tao::event_loop::EventLoop::new();
-    let window = WindowBuilder::new()
+    let window = plain_window_builder()
         .with_title(format!("PhoneBeam #{port} · {device}"))
         .with_decorations(false)
-        .with_resizable(true)
+        // Resizing is driven by the page's `.rz` handles through `/window/rect`; leaving tao's
+        // RESIZABLE flag on would make its WM_NCHITTEST answer HTLEFT/HTBOTTOM/... for the outer
+        // few pixels and swallow the edge grips.
+        .with_resizable(false)
         .with_inner_size(PhysicalSize::new(w, h))
         .with_position(PhysicalPosition::new(x, y))
         .build(&event_loop)
