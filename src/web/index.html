@@ -14,7 +14,7 @@
   header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); }
   .title { display:flex; align-items:center; gap:8px; min-width:0; }
   .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); flex:none; }
-  .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); } .dot.warn { background:#f59e0b; }
   #device { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .muted { color:var(--muted); }
   #stats { color:var(--muted); font-variant-numeric: tabular-nums; white-space:nowrap; }
@@ -506,7 +506,7 @@
     state.state = s;
     $('state').textContent = detail || s;
     const dot = $('dot');
-    dot.className = 'dot' + (s === 'streaming' || s === 'ready' ? ' ok' : (s === 'error' || s === 'ended' ? ' bad' : ''));
+    dot.className = 'dot' + (s === 'streaming' || s === 'ready' ? ' ok' : (s === 'error' || s === 'ended' ? ' bad' : (s === 'reconnecting' ? ' warn' : '')));
     const ab = $('ab-state');
     if (ab) ab.textContent = detail || s;
     const bar = $('appbar');
@@ -827,6 +827,8 @@
           setState('streaming', '串流中');
           configureDecoder(msg);
           layout();
+          // A fresh config after a reconnect clears the reconnecting notice.
+          if (state.ready) showOverlay('');
           break;
         case 'size':
           if (state.config) {
@@ -842,7 +844,13 @@
           break;
         }
         case 'status':
-          if (msg.state) setState(msg.state, msg.detail || msg.state);
+          if (msg.state === 'reconnecting') {
+            // The iOS session retries the stream in-process; the window stays open.
+            setState('reconnecting', '重连中…');
+            showOverlay('连接中断，正在重连…\n' + (msg.detail || ''));
+          } else if (msg.state) {
+            setState(msg.state, msg.detail || msg.state);
+          }
           break;
         case 'error':
           state.error = msg.message;
