@@ -4,8 +4,9 @@
  * Layout contract (2026-12-18, second redesign):
  * - the OS caption is removed from outside (`window::attach`), the page draws its own title
  *   bar with device name + status dot + settings + minimise/maximise/close;
- * - the title bar drives the native move loop, double click maximises, the 8 edge/corner grips
- *   drive the window rect, and the window keeps DWM rounded corners and a shadow;
+ * - the title bar drags the window through pointer events + `/window/rect`, double click
+ *   maximises, the 8 edge/corner grips resize through `/window/rect`, and the window stays
+ *   full-bleed: no DWM rounding / border / frame extension and no tao undecorated-shadow insets;
  * - the control dock is collapsed by default behind a half-circle handle pinned to the right
  *   edge; it expands into a draggable frosted panel whose position is kept in localStorage and
  *   clamped inside the window; Esc collapses it again;
@@ -44,8 +45,21 @@ test('page-drawn title bar replaces the OS caption and is app+managed scoped', (
   assert.match(html, /id="ab-close"/);
   assert.match(html, /html\.app #appbar\s*\{[^}]*position:fixed;[^}]*height:36px;/);
   assert.match(html, /html\.app\.managed #appbar\s*\{\s*display:flex;\s*\}/);
-  assert.match(html, /winPost\('drag',\s*\{\s*hit:\s*'caption'\s*\}\)/);
-  assert.match(html, /addEventListener\('dblclick'[\s\S]{0,200}toggle-maximize/);
+  // Title-bar drag is pointer-driven with screen coordinates, driving /window/rect in physical px.
+  assert.match(html, /appbarEl\.addEventListener\('pointerdown'/);
+  assert.match(html, /const dx = e\.screenX - drag\.sx, dy = e\.screenY - drag\.sy;/);
+  assert.match(html, /x: Math\.round\(drag\.base\.x \+ dx \* drag\.dpr\)/);
+  assert.match(html, /y: Math\.round\(drag\.base\.y \+ dy \* drag\.dpr\)/);
+  assert.match(html, /if \(dx \* dx \+ dy \* dy < 9\) return;/);
+  assert.match(html, /appbarEl\.setPointerCapture\(e\.pointerId\)/);
+  assert.match(html, /appbarEl\.releasePointerCapture\(d\.id\)/);
+  assert.match(html, /appbarEl\.addEventListener\('lostpointercapture', endTitleDrag\)/);
+  // The base rect is fetched fresh on pointerdown so an externally moved window never jumps.
+  assert.match(html, /drag = \{ id, sx: e\.screenX, sy: e\.screenY, base: null,/);
+  assert.match(html, /if \(!drag \|\| drag\.id !== id \|\| !info \|\| !info\.rect\) return;\s*drag\.base = info\.rect;/);
+  assert.match(html, /if \(e\.detail > 1 \|\| win\.maximized\) return;/);
+  assert.ok(!/winPost\('drag'/.test(html), 'title bar must not call the removed native move loop');
+  assert.match(html, /addEventListener\('dblclick'[\s\S]{0,220}toggle-maximize/);
   // No hard-coded window buttons in CSS: the icons come from the sprite.
   assert.match(html, /<symbol id="i-min"/);
   assert.match(html, /<symbol id="i-max"/);
@@ -58,8 +72,23 @@ test('edge and corner grips drive the window rect with a minimum size', () => {
     assert.match(html, new RegExp('class="rz rz-' + dir + '"\\s+data-dir="' + dir + '"'));
   }
   assert.match(html, /\.rz-se\s*\{[^}]*cursor:nwse-resize;/);
+  // The grips must sit outside <main id="stage">: stage is inset 36px from the top (title bar)
+  // and clips its children, so nested grips can't be hit along the window's top edge.
+  const stageHtml = html.slice(html.indexOf('<main id="stage">'), html.indexOf('</main>'));
+  assert.ok(!/class="rz /.test(stageHtml), 'resize grips must be direct children of <body>, not of #stage');
+  const gripsAt = html.indexOf('<div class="rz rz-n"');
+  assert.ok(gripsAt > html.indexOf('</main>'), 'grips follow </main>');
   assert.match(html, /html\.app\.managed \.rz\s*\{\s*display:block;\s*\}/);
   assert.match(html, /winPost\('rect',\s*\{\s*x,\s*y,\s*w,\s*h\s*\}\)/);
+  // A resize grip takes its base rect from a fresh /window/info, never the cached win.info,
+  // and measures the pointer in screen coordinates: a w/n edge drag moves the window origin
+  // with the cursor, so clientX/clientY would freeze and the resize would collapse into a move.
+  assert.match(html, /const sx = e\.screenX, sy = e\.screenY;\s*const info = \(await winInfo\(\)\) \|\| \(win\.info && win\.info\.rect \? win\.info : null\);/);
+  assert.match(html, /rz = \{ dir: h\.dataset\.dir, base: info\.rect, sx, sy, dpr, last: 0 \};/);
+  assert.match(html, /const dx = Math\.round\(\(e\.screenX - rz\.sx\) \* rz\.dpr\);/);
+  assert.match(html, /const dy = Math\.round\(\(e\.screenY - rz\.sy\) \* rz\.dpr\);/);
+  assert.match(html, /if \(rz && \(!e \|\| e\.type === 'pointerup'\)\) applyResize\(e\);/);
+  assert.ok(!/e\.clientX - rz\.sx/.test(html), 'resize must not use client coordinates');
   assert.match(html, /if \(w < 320\)/);
   assert.match(html, /if \(h < 400\)/);
 });
@@ -118,15 +147,21 @@ test('settings sheet only exposes switches backed by real Win32 actions', () => 
   assert.equal(rows, 5);
 });
 
-test('window.rs strips the caption, keeps DWM rounding and persists geometry', () => {
+test('window.rs strips the caption, keeps the window full-bleed (no DWM ring) and persists geometry', () => {
   assert.match(windowRs, /WS_CAPTION \| WS_THICKFRAME \| WS_BORDER \| WS_DLGFRAME/);
   assert.match(windowRs, /\| WS_POPUP/);
-  assert.match(windowRs, /DWMWA_CORNER_PREFERENCE/);
-  assert.match(windowRs, /DWMWCP_ROUND/);
-  assert.match(windowRs, /DwmExtendFrameIntoClientArea/);
-  assert.match(windowRs, /"\$LOCALAPPDATA"|LOCALAPPDATA/);
-  assert.match(windowRs, /WM_NCLBUTTONDOWN|0x00A1/);
-  assert.match(windowRs, /ReleaseCapture\(\)/);
+  // Full-bleed: square corners (no rounded cut-out), no border colour, no frame extension.
+  assert.match(windowRs, /const DWMWCP_DONOTROUND: i32 = 1;/);
+  assert.ok(!/DWMWCP_ROUND/.test(windowRs.replace(/\/\/.*$/gm, '')), 'no DWM rounded corners: they cut translucent pixels out of the outer edge');
+  assert.match(windowRs, /DWMWA_BORDER_COLOR/);
+  assert.match(windowRs, /let margins = sys::MARGINS::default\(\);/);
+  assert.ok(!/MARGINS \{ left: 1, right: 1, top: 1, bottom: 1 \}/.test(windowRs), 'no 1px frame extension');
+  assert.match(windowRs, /\$LOCALAPPDATA|LOCALAPPDATA/);
+  // The failed cross-thread move loop (ReleaseCapture + WM_NCLBUTTONDOWN) is gone: the page
+  // drags the window itself through /window/rect, the server only clamps and applies it.
+  assert.ok(!/WM_NCLBUTTONDOWN|start_native_drag|ReleaseCapture/.test(windowRs.replace(/\/\/.*$/gm, '')), 'no cross-thread native move loop in code');
+  assert.match(windowRs, /"rect" => \{/);
+  assert.match(windowRs, /let \(x, y, w, h\) = clamp_rect\(hwnd, x, y, w, h\);/);
   assert.match(windowRs, /HWND_TOPMOST|hwnd: isize = -1|isize = -1/);
   assert.match(windowRs, /pub fn attach\(port: u16, device: String\)/);
   assert.match(windowRs, /if has_caption\(hwnd\) \{\s*apply_frameless\(hwnd\);/);
@@ -135,6 +170,10 @@ test('window.rs strips the caption, keeps DWM rounding and persists geometry', (
 test('the standalone window is a native frameless WebView2 shell that falls back to Chromium', () => {
   const desktopRs = readFileSync(root + 'src/desktop.rs', 'utf8');
   assert.match(desktopRs, /decorations\(false\)/);
+  // No tao shadow insets (WM_NCCALCSIZE would shrink the client area by ~9px) and no tao
+  // WM_NCHITTEST edge grip that would swallow the page's `.rz` handles.
+  assert.match(desktopRs, /with_undecorated_shadow\(false\)/);
+  assert.match(desktopRs, /with_resizable\(false\)/);
   assert.match(desktopRs, /wry::WebViewBuilder::new\(\)/);
   assert.match(desktopRs, /with_any_thread\(true\)/);
   assert.match(desktopRs, /crate::window::adopt\(hwnd, port, device, true\)/);
