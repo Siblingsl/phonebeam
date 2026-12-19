@@ -902,13 +902,21 @@ async fn ws_client(mut io: WsIo, mut wr: OwnedWriteHalf, hub: Arc<Hub>) {
     let mut rx = hub.tx.subscribe();
 
     // Greet a late subscriber with the picture config straight away, so the page can configure
-    // its decoder before the next keyframe arrives.
-    let greeting = match hub.current_config() {
-        Some(cfg) => config_json(&cfg),
-        None => format!(
-            r#"{{"type":"status","state":{},"detail":"waiting for the first frame"}}"#,
-            serde_json::to_string(&*hub.state.lock().unwrap()).unwrap_or_default()
-        ),
+    // its decoder before the next keyframe arrives. While the session is reconnecting after a
+    // broken stream the cached config is stale: greet with the reconnect status instead (the
+    // fresh config is broadcast once the stream is back).
+    let state_now = hub.state.lock().unwrap().clone();
+    let greeting = if state_now == "reconnecting" {
+        let detail = hub.status_detail.lock().unwrap().clone();
+        item_json(&StreamItem::Status { state: "reconnecting", detail })
+    } else {
+        match hub.current_config() {
+            Some(cfg) => config_json(&cfg),
+            None => format!(
+                r#"{{"type":"status","state":{},"detail":"waiting for the first frame"}}"#,
+                serde_json::to_string(&state_now).unwrap_or_default()
+            ),
+        }
     };
     let _ = write_text(&mut wr, &greeting).await;
 
