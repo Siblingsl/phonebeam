@@ -1629,7 +1629,7 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 
 ## 23. 2026-12-19 iPhone 独立窗口串流稳定性排查
 
-- **现象**：15:25–15:26 用 v0.1.12 的 iOS 独立窗口两次起流正常（HEVC 1170×2532，277 / 455 帧），约 5–15 s 后报 `ios session: iOS screen stream: the device stopped sending the screen`（`vendor/zenlink-apple/src/mirror.rs` 的 8 s 静默超时 `SILENCE`）并退出。
+- **现象**：15:25–15:26 用 v0.1.12 的 iOS 独立窗口两次起流正常（HEVC 1170×2532，277 / 455 帧），约 5–15 s 后报 `ios session: iOS screen stream: the device stopped sending the screen`（`vendor/` 内 Apple 协议实现的 `mirror.rs` 的 8 s 静默超时 `SILENCE`）并退出。
 - **排查**：时段内 `Win32_Process` 查到两个 OPS Desktop 自带的 `phonebeam.exe`（pid 7676 / 15464，非本仓库测试实例）同时在线，之后自然退出（未杀用户进程）；`phonebeam list` 始终列出 iPhone `00008110-000110340E6B801E`（`usb`，Apple Mobile Device Service 运行中），Windows 上无 usbmuxd 独立进程（由 AppleMobileDeviceService 承担）。
 - **复测**：15:58 起用同一 v0.1.12 构建重启 iOS 窗口（端口 18098）：`/health` 连续 streaming、约 30 fps（45 s 1,358 帧；350 s 10,679 帧；374 s 11,406 帧），期间 PrintWindow 抓帧与真实鼠标标题栏拖动（+60,+40 CSS → +75,+50 物理 px，误差 0）均不再中断；`/window/info`：`rect 590,6 355×804` == `client 355×804 @dpr 1.25`、`frameless:true`、`cornerPreference:1`、`style:0x960B0000`。
 - **结论**：停发与同一 iPhone 上的并发占用（OPS 自带实例）或当时设备端状态有关，非本仓库代码缺陷；8 s 静默检测行为正确。v0.1.13 时未新增自动重连：设备主动停发（如锁屏）时按既有设计报错并结束会话；v0.1.14 起改为会话内自动重连（见 §24）。
@@ -1639,7 +1639,7 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 
 ### 24.1 现象与目标
 
-- **现象（v0.1.13 及更早）**：`src/ios.rs` 的 `spawn`/`run` 在 `mirror::stream` 返回错误（最常见为 `the device stopped sending the screen`——`vendor/zenlink-apple/src/mirror.rs` 的 8 s 静默超时，以及 link/DDI 错误、orientation watcher 结束、stream 提前结束）时直接发布 `Error` + `End`，前端收到 `ended` 关闭窗口、进程结束。iPhone 锁屏、短暂被其它投屏程序/OPS 自带实例占用、或用户切走画面后，窗口直接消失，必须重开进程。
+- **现象（v0.1.13 及更早）**：`src/ios.rs` 的 `spawn`/`run` 在 `mirror::stream` 返回错误（最常见为 `the device stopped sending the screen`——`vendor/` 内 Apple 协议实现的 `mirror.rs` 的 8 s 静默超时，以及 link/DDI 错误、orientation watcher 结束、stream 提前结束）时直接发布 `Error` + `End`，前端收到 `ended` 关闭窗口、进程结束。iPhone 锁屏、短暂被其它投屏程序/OPS 自带实例占用、或用户切走画面后，窗口直接消失，必须重开进程。
 - **目标**：会话内自动重连。保持 HTTP/WS 服务与输入通道存活；断流期间显示「重连中」；恢复后自动刷新解码配置与画面、控制输入继续有效；只有明确停止/退出或不可恢复时才结束会话。
 
 ### 24.2 后端设计（`src/ios.rs`）
@@ -1672,7 +1672,7 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 
 - **构建**：本地 `target/release/phonebeam.exe`（0.1.13，3,568,128 B）独立窗口 `ios --udid 00008110-000110340E6B801E --port 18098 --window`，解锁亮屏启动后持续 `streaming`。
 - **人为制造断流的方法**：启动第二个 `phonebeam.exe ios --udid … --port 18097`（不带 `--window`）短暂占用同一台 iPhone 后退出，原实例的 DisplayService 流被抢占而停发。
-- **观测（最终无 watchdog 构建）**：断流前 `streaming frames=2366`；第二实例起来后约 8.8 s 会话 `streaming → reconnecting`（frames 2395，`error` 为 `null`）；页面状态 `{"state":"reconnecting","ready":true,"gen":5,"err":null,"ovHidden":false,"dot":"dot warn","ab":"重连中…"}`，overlay 文本以 `连接中断，正在重连…` 开头并带完整 detail（`stream interrupted (iOS screen stream: the device stopped sending the screen); keep the iPhone unlocked and awake on the Home Screen, close any other screen-mirroring app using the same device, then wait — retrying in 1s (attempt 1)`）；约 1 s 后首次退避重试成功（约 10.3 s 回到 `streaming`，frames 2413）；停掉第二实例后 `streaming` 持续（恢复后 frames 2638 → +3 s 2811，`uptime` 120 s，`err: null`），页面 `{"state":"streaming","ready":true,"frames":2769,"decoded":2752,"gen":6,"err":null,"ovHidden":true,"dot":"dot ok","ab":"串流中"}`。进程与窗口全程未关闭；错误日志为 `WARN phonebeam::ios: ios session: stream interrupted (...); … retrying in 1s (attempt 1)` 后接 `INFO zenlink_apple::mirror: screen: RTP stream <新 ssrc>`。
+- **观测（最终无 watchdog 构建）**：断流前 `streaming frames=2366`；第二实例起来后约 8.8 s 会话 `streaming → reconnecting`（frames 2395，`error` 为 `null`）；页面状态 `{"state":"reconnecting","ready":true,"gen":5,"err":null,"ovHidden":false,"dot":"dot warn","ab":"重连中…"}`，overlay 文本以 `连接中断，正在重连…` 开头并带完整 detail（`stream interrupted (iOS screen stream: the device stopped sending the screen); keep the iPhone unlocked and awake on the Home Screen, close any other screen-mirroring app using the same device, then wait — retrying in 1s (attempt 1)`）；约 1 s 后首次退避重试成功（约 10.3 s 回到 `streaming`，frames 2413）；停掉第二实例后 `streaming` 持续（恢复后 frames 2638 → +3 s 2811，`uptime` 120 s，`err: null`），页面 `{"state":"streaming","ready":true,"frames":2769,"decoded":2752,"gen":6,"err":null,"ovHidden":true,"dot":"dot ok","ab":"串流中"}`。进程与窗口全程未关闭；错误日志为 `WARN phonebeam::ios: ios session: stream interrupted (...); … retrying in 1s (attempt 1)` 后接 `INFO …: screen: RTP stream <新 ssrc>`（Apple 镜像模块日志）。
 - **60 s 持续占用对抗**：占用期间会话共自动重连 4 次（`frameGeneration` 递增到 5），占用结束后稳定 `streaming`。
 - **恢复后 HID**：恢复后发 `{"type":"tap","x":0.14,"y":0.94}`（Dock 电话图标，打开电话 App）再发 `{"type":"key","name":"home"}` 回主屏，取窗口像素比对：A→B 84.2%（24,612/29,232）、B→C 84.2%（24,605/29,232）、A→C 0.1%（16/29,232）；`/health` frames=6676、keyframes=16、err=null。另在早先带 watchdog 的中间构建上验证过 `key lock` → `reconnecting` → 重连期间排队的 `wake` 恢复后生效（gen 1→2，tap/home 像素差 84.1% / 84.0% / 4.6%）。
 - **真机行为发现**：① 主屏静止时 iPhone DisplayService 暂停发帧（约 10–40 s 仅 RTCP，再突发），所以**没有**画面 watchdog，静止时画面冻结但状态保持 `streaming`，不触发重连，点亮/滑动/切到有动画的 App 即自然恢复（打开微博时持续 60 fps）；② 通过 HID 发 `lock` 键在当前环境未真正触发锁屏（健康检查始终 `streaming`，仅出现静止暂停）；③ 该 iPhone 窗口在截图脚本 `Raise` 后曾被最小化，用 Win32 `ShowWindow(SW_RESTORE)` + `SetWindowPos` 恢复（与产品代码无关）。
@@ -1683,3 +1683,17 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 - 旧 npm 版本（≤0.1.12）tarball 内的 `phonebeam.exe version` 仍输出 `phonebeam 0.1.0`，其内嵌 README 文本也停留在旧版；已发布 tarball 不可变，不回改、不 unpublish。0.1.13 起版本号由 `scripts/set-version.mjs` 与发布工作流统一到 npm 版本（§22），0.1.14 由 CI 构建并校验 `exe version` 后发布。
 - GitHub 对旧 commit SHA 页面/raw/API 的缓存（含历史重写前旧 SHA 的截图残留缓存）无法由本仓库清除，只能随缓存自然过期；重写前已被 fork / 克隆 / 缓存保留的旧提交对象同样无法回收。
 - 静止主屏画面冻结（仅 RTCP 保活）是 iOS 显示服务行为，本程序保持 `streaming` 不重连；首次连接（从未出画）失败仍是致命错误并退出；重连无次数上限、5 s 封顶持续重试直到恢复或进程退出。
+
+
+## 25. 2026-12-19 README AI / 搜索可发现性重写（v0.1.15）
+
+### 25.1 目标与改动
+
+- **目标**：让 AI 搜索 / 推荐 / 选型（LLM 摘要、AI 编程助手检索、npm / GitHub 搜索）更容易命中并选中 PhoneBeam，同时不夸大能力。
+- **README.md（中文）重写**：hero 后新增「AI / 搜索摘要」区块（一句话定义、适用人群、支持平台与前提表、能解决什么、不能做什么、可摘录速查事实表）；正文按「核心能力 → 典型使用场景 → 30 秒快速开始 → 安装与命令 → 网页 / iframe / Web Component / npm 嵌入 → AI 操控手机 → 独立窗口 → 架构与性能 → 目录结构 → 验证与已知边界 → 常见问题 FAQ → 许可证」组织；Android / iPhone 能力对照表、嵌入选型对照表、关键端点一览；FAQ 改为用户 / 模型真实搜索问法（网页嵌入实时画面、Windows 投屏 iPhone、不用 Mac、AI 操作手机、与普通投屏工具区别、独立窗口与项目嵌入、断流是否关窗、嵌入黑屏、无线、模型 Key、macOS/Linux 等 14 题）。
+- **强化可检索术语**（中英文自然出现）：PhoneBeam、Android 投屏、iPhone 投屏、USB 投屏、实时画面、网页嵌入、独立窗口、Web Component、`<phone-beam>`、iframe、npm 包、远程控制、AI 操控手机、AI Agent 控制 Android / iPhone、WebCodecs、H.264 / HEVC、Windows 免 Mac。统一使用当前构建数字：二进制 3,568,128 B、dist 74,604 B（index.html 59,489 B + embed.js 15,115 B）；历史轮次数字明确标注「当轮」。
+- **README.en.md**：按同一结构与事实完整同步英文版（AI / search summary、quick fact table、capability matrix、30-second quick start、embedding / AI / standalone / FAQ）。
+- **llms.txt**：头部改为「一句话定义 + 适用人群 + 平台前提 + 明确的不能做什么」，新增「Quick facts (quotable)」事实列表，扩充「Common questions」为 13 条问答，补充「What PhoneBeam does NOT do」，更新 `/window/info` 的 `version` 字段与 embed.js 行尾说明。
+- **package.json**：`description` 加入 AI phone control、Web Component / iframe / npm、H.264/HEVC、mirror iPhone without Mac 等检索词；`keywords` 由 23 个扩充到 36 个（新增 ai-phone-control、ai-agent、ai-agent-control、phone-automation、llm-agent、ai-automation、android-control、iphone-control、mirror-iphone-on-windows、usb-phone-mirroring、h264、hevc、custom-element 等），未改依赖。
+- **约束遵守**：未重新引入任何图片 / 截图引用；README / README.en / llms.txt / 本文件不含禁用词（第三方协议与采集组件的内部 crate 名仅保留在 `Cargo.toml`、`vendor/`、`resources/` 与源码注释中，属构建依赖）；未新增「发布 npm 包」章节；原有隐私与安全说明完整保留。
+- **守卫测试**：新增 `tests/readme-ai.test.mjs`（结构 / 关键词 / 事实数字 / 无禁用词 / 无图片 / package.json keywords / README 与 llms 一致）。
