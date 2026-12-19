@@ -1537,7 +1537,7 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 2. **记住窗口位置与大小**：`POST /window/remember {value}`，落盘 `%LOCALAPPDATA%\PhoneBeam\window.json`，下次启动按保存的外框矩形打开。
 3. **AI 服务配置**：按钮，真正懒加载 `/ai.js` 后打开 AI 设置面板。抽出共享 `async function ensureAIPanel()`，挂载完成后再打开；失败给 toast「AI 模块加载失败」。修复背景：原先设置面板的「打开 AI 配置」无效——`/ai.js` 未加载导致 `#ai-settings` 不显示。
 4. **快捷键说明**：Esc 收起工具栏/返回、Backspace 删除、Enter 回车、滚轮滚动、右键返回、双击标题栏最大化、音量按钮长按连续调节。
-5. **版本信息**：实时显示 `PhoneBeam v0.1.0 · 端口 · 窗口句柄 · 窗口样式 · 无边框 是/否 · 圆角偏好 <DWM 枚举值>（去外框后固定为 1 = DWMWCP_DONOTROUND）· 设备名`。
+5. **版本信息**：实时显示 `PhoneBeam v<版本> · 端口 · 窗口句柄 · 窗口样式 · 无边框 是/否 · 圆角偏好 <DWM 枚举值>（去外框后固定为 1 = DWMWCP_DONOTROUND）· 设备名`；版本取自 `/window/info` 的 `version`（编译期 `CARGO_PKG_VERSION`，见 §22）。
 
 ### 20.5 记住几何的图标态过滤与「边框长大」修复
 
@@ -1606,3 +1606,30 @@ Android 第 15 节真机脚本覆盖并全部 PASS：
 - `embed-host-e2e` 验收脚本的截图输出改到系统临时目录 `%TEMP%\pb-e2e-shots`，测试与 E2E 不再在仓库内生成该截图子目录。
 - 按用户明确确认，使用 `git filter-repo`（或等价的 `git filter-branch --index-filter`）重写 `main` 全部历史，删除每个历史提交中的该截图子目录（所有历史 png 一并移除）；操作前把仓库历史备份到仓库外的临时目录（备份不提交、不推送）。重写后本地校验 `git log --all --name-only --pretty=format:` 无 `.png` 真机截图路径、`git rev-list --objects --all` 无该截图目录路径，重跑 `cargo test`、`npm test` 与 app/embed E2E 全部通过，再以 `git push --force-with-lease origin main` 同步远端。
 - 未改动任何已发布的 npm 版本（未 unpublish）；旧 npm tarball 内的 README 文本与 GitHub 对旧 SHA 的缓存属于无法由本仓库回改的残余风险，已在交付说明中如实标注。
+
+## 22. 2026-12-19 版本号统一（v0.1.13）：npm 与原生二进制同版本
+
+### 22.1 现象与根因
+
+- **现象**：npm 已是 0.1.12（`package.json`），但 `phonebeam version`、`/window/info` 的 `version`、设置面板「版本信息」一直显示 `PhoneBeam v0.1.0`。
+- **根因**：`Cargo.toml` 自首个提交（`350402a`）起固定 `version = "0.1.0"`，`CARGO_PKG_VERSION` 在编译期注入二进制；发布工作流只 `npm version patch` 改 `package.json`，从不改 `Cargo.toml` / `Cargo.lock`。
+
+### 22.2 改法
+
+- 新增 `scripts/set-version.mjs`：`--check` 校验三处版本一致（不一致 exit 1）；`<x.y.z>` 把 `package.json`、`Cargo.toml` 的 `[package]` 段、`Cargo.lock` 的根包 `phonebeam` 写成同一版本；`--bump-patch` 在当前 `package.json` 版本上加 patch。正则兼容 CRLF。
+- `Cargo.toml`、`Cargo.lock` 同步到 `0.1.12`（`package.json` 已是 0.1.12）。
+- `.github/workflows/publish.yml` 重排：新增 **Resolve and sync version** 步骤——先查 `npm view phonebeam version`，按既有规则决定是否 `npm version patch`，再用 `scripts/set-version.mjs <target>` 把 `Cargo.toml` / `Cargo.lock` 一起写成目标版本并 `--check`；然后才 `cargo test --release` + `cargo build --release`（二进制因此嵌入新版本）；**Publish to npm** 先校验 `target\release\phonebeam.exe version` 输出等于 `phonebeam <target>`，再 `npm publish`，成功后 `git add package.json Cargo.toml Cargo.lock`，有暂存变更则提交 `chore: release v<target> [skip ci]` 并 push（此前只 `git add package.json`）。
+- 测试：`tests/version-sync.test.mjs` 5 项（semver、`Cargo.toml` == `package.json`、`Cargo.lock` == `package.json`、`scripts/set-version.mjs --check` 通过、发布工作流在 `cargo build --release` 之前同步版本且 `git add` 三文件）；`src/window.rs` 新增 `cargo_version_matches_package_json`（`env!("CARGO_PKG_VERSION")` == `package.json` 的 version，且 `/window/info` 的 `version` 同值）。`cargo test` 46 → **47**，`npm test` 281 → **286**。
+- 文档：`README.md`、`README.en.md`、本文件 §20.4 第 5 条的版本显示示例由固定 `PhoneBeam v0.1.0` 改为 `PhoneBeam v<版本>`，并注明版本来源于 `CARGO_PKG_VERSION` 且由 `scripts/set-version.mjs` 与 npm 版本同步。
+
+### 22.3 实测
+
+- 本地 0.1.12 构建：`phonebeam version` → `phonebeam 0.1.12`；`/window/info` → `"version":"0.1.12"`；设置面板 → `PhoneBeam v0.1.12 · 端口 18099 / 窗口句柄 133222 · 样式 0x960B0000 / 无边框 是 · 圆角偏好 1 / 设备 ONEPLUS A6000`。
+- 推送后工作流自动把版本升到 `0.1.13`：`chore: release v0.1.13 [skip ci]` 提交同时包含 `package.json`、`Cargo.toml`、`Cargo.lock`；npm 上 `phonebeam@0.1.13` 已发布，tarball 内 `npm/bin/phonebeam.exe version` → `phonebeam 0.1.13`。
+
+## 23. 2026-12-19 iPhone 独立窗口串流稳定性排查
+
+- **现象**：15:25–15:26 用 v0.1.12 的 iOS 独立窗口两次起流正常（HEVC 1170×2532，277 / 455 帧），约 5–15 s 后报 `ios session: iOS screen stream: the device stopped sending the screen`（`vendor/zenlink-apple/src/mirror.rs` 的 8 s 静默超时 `SILENCE`）并退出。
+- **排查**：时段内 `Win32_Process` 查到两个 OPS Desktop 自带的 `phonebeam.exe`（pid 7676 / 15464，非本仓库测试实例）同时在线，之后自然退出（未杀用户进程）；`phonebeam list` 始终列出 iPhone `00008110-000110340E6B801E`（`usb`，Apple Mobile Device Service 运行中），Windows 上无 usbmuxd 独立进程（由 AppleMobileDeviceService 承担）。
+- **复测**：15:58 起用同一 v0.1.12 构建重启 iOS 窗口（端口 18098）：`/health` 连续 streaming、约 30 fps（45 s 1,358 帧；350 s 10,679 帧；374 s 11,406 帧），期间 PrintWindow 抓帧与真实鼠标标题栏拖动（+60,+40 CSS → +75,+50 物理 px，误差 0）均不再中断；`/window/info`：`rect 590,6 355×804` == `client 355×804 @dpr 1.25`、`frameless:true`、`cornerPreference:1`、`style:0x960B0000`。
+- **结论**：停发与同一 iPhone 上的并发占用（OPS 自带实例）或当时设备端状态有关，非本仓库代码缺陷；8 s 静默检测行为正确。未新增自动重连：设备主动停发（如锁屏）时按既有设计报错并结束会话。
