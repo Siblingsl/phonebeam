@@ -1,7 +1,7 @@
 # PhoneBeam
 
 > 把 Android / iOS 手机画面投到你的电脑、浏览器或任意项目里。
-> **一个 3.40 MiB（3,567,616 B）的 Rust 单文件二进制：终端一条命令启动、无边框自建 WebView2 单窗口（自绘标题栏 + 默认收起为右下角半圆按钮、可拖拽的浮层工具栏 + 设置面板）、以及两行接入的 `<phone-beam>` Web Component / npm 包。**
+> **一个 3.40 MiB（3,566,080 B）的 Rust 单文件二进制：终端一条命令启动、无边框自建 WebView2 单窗口（自绘标题栏 + 默认收起为右下角半圆按钮、可拖拽的浮层工具栏 + 设置面板）、以及两行接入的 `<phone-beam>` Web Component / npm 包。**
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE) ![Rust](https://img.shields.io/badge/Rust-2021-orange.svg) ![Binary](https://img.shields.io/badge/release-3.40%20MiB-brightgreen.svg)
 
@@ -11,18 +11,18 @@ PhoneBeam 把 Android / iOS 采集会话、本地 HTTP + WebSocket 服务、浏�
 
 **关键词：** Android 投屏到电脑、iPhone 投屏到 Windows、无需 Mac 投屏 iPhone、手机画面嵌入网页、Electron 手机投屏、WebCodecs 低延迟投屏、USB 手机反控、Rust 投屏工具、单文件 CLI、Web Component。
 
-**AI / 搜索摘要：** PhoneBeam 是一个开源、本地运行、单文件 3.40 MiB（3,567,616 B）的 Android / iOS 投屏与反控工具：终端一条命令打开独立窗口（无边框自建 WebView2 窗口 + 自绘标题栏 + 收起式可拖拽工具栏 + 设置面板），两行代码把手机画面嵌入任意网页，或通过 npm 在 Electron / Node 中启动会话；画面经 USB 采集、本机 HTTP/WebSocket 传输、浏览器 WebCodecs 硬件解码，不经过云端。完整机器可读摘要见 [llms.txt](https://github.com/Siblingsl/phonebeam/blob/main/llms.txt)。
+**AI / 搜索摘要：** PhoneBeam 是一个开源、本地运行、单文件 3.40 MiB（3,566,080 B）的 Android / iOS 投屏与反控工具：终端一条命令打开独立窗口（无边框自建 WebView2 窗口 + 自绘标题栏 + 收起式可拖拽工具栏 + 设置面板），两行代码把手机画面嵌入任意网页，或通过 npm 在 Electron / Node 中启动会话；画面经 USB 采集、本机 HTTP/WebSocket 传输、浏览器 WebCodecs 硬件解码，不经过云端。完整机器可读摘要见 [llms.txt](https://github.com/Siblingsl/phonebeam/blob/main/llms.txt)。
 
 ## 特性
 
 - **终端一条命令启动**：直接输入 `phonebeam`，自动发现 USB 上的 Android / iPhone；只有一台直接投屏，有多台时列出菜单让你选。
-- **一体化独立单窗口**：无边框自建 WebView2 窗口（Rust `tao` 0.34 + `wry` 0.50，`src/desktop.rs`，建窗参数 `decorations(false)`），画面按设备宽高比自适应铺满内容区；WebView2 不可用或建窗失败时自动回落到原 Chrome `--app` 路径，页面代码与服务端完全复用。
-  - **自绘标题栏**：`#appbar` 高 36px，左侧设备名 + 连接状态点，右侧设置 / 最小化 / 最大化（最大化后图标换还原）/ 关闭；标题栏按下走原生拖动（`POST /window/drag {hit:'caption'}`，后台 `ReleaseCapture` + `SendMessageW(WM_NCLBUTTONDOWN, HTCAPTION)`），双击切换最大化/还原；窗口仅保留 `WS_POPUP`（无 `WS_CAPTION/WS_THICKFRAME/WS_BORDER`），DWM 圆角偏好 `DWMWCP_ROUND` + 阴影（`DwmExtendFrameIntoClientArea`），四边八角 `.rz` 手柄驱动 `POST /window/rect` 实现缩放（最小 320×400）。
+- **一体化独立单窗口**：无边框自建 WebView2 窗口（Rust `tao` 0.34 + `wry` 0.50，`src/desktop.rs`，建窗参数 `decorations(false)` + `with_undecorated_shadow(false)` + `with_resizable(false)`），客户区与窗口外框完全重合，画面按设备宽高比铺满内容区、贴齐窗口四边；WebView2 不可用或建窗失败时自动回落到原 Chrome `--app` 路径，页面代码与服务端完全复用。
+  - **自绘标题栏**：`#appbar` 高 36px，左侧设备名 + 连接状态点，右侧设置 / 最小化 / 最大化（最大化后图标换还原）/ 关闭；标题栏按下由页面 JS 指针事件驱动（读 `screenX/screenY` 位移、按 DPR 换算物理像素后 `POST /window/rect` 移动窗口，3px 阈值保证按钮点击与双击不误触），双击切换最大化/还原；窗口仅保留 `WS_POPUP`（无 `WS_CAPTION/WS_THICKFRAME/WS_BORDER`），关闭 tao 的 `with_undecorated_shadow` 非客户区阴影内缩并设 `with_resizable(false)`，DWM 设 `DWMWA_CORNER_PREFERENCE=DWMWCP_DONOTROUND`（1）、`DWMWA_BORDER_COLOR=DWMWA_COLOR_NONE`、`DwmExtendFrameIntoClientArea` 边距全 0 —— 客户区 == 窗口矩形（`/window/info` 的 `rect` 与 `client` 完全一致），页面内容贴齐外沿、无透明/半透明外框或 DWM 圆角切角；四边八角 `.rz` 手柄（`position:fixed;z-index:40`，挂在 `<main>` 之外避免被 `#stage` 裁剪）同样用 `screenX/screenY` 位移 + 实时 `/window/info` 矩形驱动 `POST /window/rect` 实现缩放（最小 320×400）。
   - **收起式可拖拽工具栏**：默认只保留贴右边缘的小半圆按钮 `#dock-fab`（14×42，`border-radius:14px 0 0 14px`，`right:0;bottom:10px`，hover 19px），不常驻遮挡手机 Dock；点击展开为可拖拽浮层 `#side`（`position:fixed`，两行 8 列网格，磨砂 blur + 拖拽手柄 `#dock-grip`），位置写入 `localStorage['pb.dock']={open,x,y}`，刷新后保持并被 `clampDock` 限制在窗口内；再点半圆或按 Esc 收起（Esc 优先级：设置面板 → 工具栏 → 会话信息 → 文本条 → 设备返回键）。控制项包含：主页 / 返回 / 多任务 / 音量 ±（长按连续）/ 静音 / 电源 / 旋转 / 通知栏 / 快捷设置 / 软键盘 / 唤醒 / 粘贴 / 文本输入 / 截图 PNG / 全屏 / 关键帧 / 会话信息。
   - **设置面板 5 项真实生效**：窗口置顶、记住窗口位置与大小、AI 服务配置、快捷键说明、版本信息（详见下文「独立窗口」章节）。
   - `?embed=1` 完全不受影响：仍是纯画面，不显示标题栏、半圆按钮、工具栏、缩放手柄或设置面板，不请求 `/window/info`、不加载 `/ai.js`；浏览器标签页模式同样不受影响。
 - **内嵌到任何项目**：`<script src="…/embed.js">` + `<phone-beam>` 两行接入，或一行 `iframe`，或 npm 包在 Electron/Node 主进程一行 `startPhoneBeam('ios')`。
-- **极致体积**：release 单文件 **3.40 MiB（3,567,616 B）**，相较上一轮 Chrome `--app` 路线基线 3,296,256 B 增量 **+271,360 B（+8.2%）**，仍在 3.5 MiB（3,670,016 B）门槛内，余量 102,400 B；构建仍为 fat LTO + `opt-level="z"` + strip，新增 `build.rs` 只做 `cargo:rustc-link-lib=advapi32`。前端资源统一压缩到 `src/web/dist`：index.html 58,008 B、embed.js 15,001 B，合计 **73,009 B**（AI JS 仍按需从 `src/web/ai/*` 加载）。
+- **极致体积**：release 单文件 **3.40 MiB（3,566,080 B）**，相较上一轮 Chrome `--app` 路线基线 3,296,256 B 增量 **+269,824 B（+8.2%）**，仍在 3.5 MiB（3,670,016 B）门槛内，余量 103,936 B；构建仍为 fat LTO + `opt-level="z"` + strip，新增 `build.rs` 只做 `cargo:rustc-link-lib=advapi32`。前端资源统一压缩到 `src/web/dist`：index.html 59,306 B、embed.js 15,001 B，合计 **74,307 B**（AI JS 仍按需从 `src/web/ai/*` 加载）。
 - **高帧率与低开销**：码流零转码直通，WebView2 / Chrome/Edge 硬件解码；Android 默认不设软件帧率上限（`--fps 0`，跟随设备刷新率；本轮 `?app=1` 12×1s 采样、同时 adb 连续滑动：空闲 avg **59.82**（sd 0.54，min 58.8），AI fake provider + dry-run avg **59.38**（sd 3.95，min 52.7）；对照上一轮基线空闲 59.76 / AI 59.72，空闲 +0.1%、AI **−0.57%**，远低于「AI 降幅 ≤3%」的线）；iOS 静止约 20 fps 属于系统待机节拍。独立窗口的 AI 面板、确认条与文本输入条相对展开后的工具栏逐层向上避让，互不重叠、不遮挡工具栏。
 - **无需 Mac 开 iOS 开发者模式**：`phonebeam devmode reveal` 让 iPhone 的「开发者模式」开关显形，`enable` 请求开启并重启。
 
@@ -129,7 +129,7 @@ phonebeam ios            # 明确投 iOS
 
 ## 独立窗口（`--window`）：无边框自建窗口 + 自绘标题栏 + 收起式工具栏
 
-无参数 `phonebeam` 默认启用 `--window`。独立版改为自建无边框 WebView2 窗口（Rust `tao` 0.34 + `wry` 0.50，`src/desktop.rs`，建窗参数 `decorations(false)`），窗口尺寸按设备宽高比计算并居中放置（自动避开任务栏）。
+无参数 `phonebeam` 默认启用 `--window`。独立版改为自建无边框 WebView2 窗口（Rust `tao` 0.34 + `wry` 0.50，`src/desktop.rs`：`plain_window_builder()` 用 `with_undecorated_shadow(false)` 关掉 tao 为无边框窗口预留的 ~9px 非客户区阴影内缩，再 `.with_decorations(false).with_resizable(false)`），窗口尺寸按设备宽高比计算并居中放置（自动避开任务栏）。客户区与窗口外框完全重合（`/window/info` 的 `rect` 与 `client{dpr}` 尺寸一致），页面内容贴齐四边。
 
 ### 窗口架构与回落路线
 
@@ -139,13 +139,13 @@ phonebeam ios            # 明确投 iOS
 
 ### 自绘标题栏与窗口端点
 
-- **标题栏**：`#appbar` 高 36px，左侧设备名 + 连接状态点，右侧设置 / 最小化 / 最大化（最大化后图标换还原）/ 关闭。标题栏按下走 `POST /window/drag {hit:'caption'}`（后台 `ReleaseCapture` + `SendMessageW(WM_NCLBUTTONDOWN, HTCAPTION)` 原生拖动），双击走 `toggle-maximize`。
-- **窗口样式**：只保留 `WS_POPUP`（无 `WS_CAPTION/WS_THICKFRAME/WS_BORDER`）；DWM `DWMWA_CORNER_PREFERENCE=DWMWCP_ROUND` 圆角 + 阴影（`DwmExtendFrameIntoClientArea`）；四边八角 `.rz` 手柄驱动 `POST /window/rect` 实现缩放，最小 320×400。
+- **标题栏**：`#appbar` 高 36px，左侧设备名 + 连接状态点，右侧设置 / 最小化 / 最大化（最大化后图标换还原）/ 关闭。标题栏按下由页面 JS 指针事件驱动：记录 `pointerdown` 的 `screenX/screenY`，每次 `pointermove`（≥3px 才判定为拖动，16ms 节流）按 DPR 换算物理像素并发 `POST /window/rect`；按下时重新 `GET /window/info` 取新鲜矩形作为基准（窗口可能已被系统或其它调用移动过）；不再使用 Win32 move loop（原 `/window/drag` 原生拖动端点已移除）双击走 `/window/toggle-maximize`。
+- **窗口样式**：只保留 `WS_POPUP`（无 `WS_CAPTION/WS_THICKFRAME/WS_BORDER`）；DWM 设 `DWMWA_CORNER_PREFERENCE=DWMWCP_DONOTROUND`（1）、`DWMWA_BORDER_COLOR=DWMWA_COLOR_NONE`、`DwmExtendFrameIntoClientArea` 边距 `{0,0,0,0}`（不做 frame extension、不画圆角/边框/阴影），加上建窗时的 `with_undecorated_shadow(false)` + `with_resizable(false)`（后者避免 tao 的 `WM_NCHITTEST` 吞掉页面 `.rz` 手柄），最终客户区 == 窗口矩形，无外圈透明/半透明框。四边八角 `.rz` 手柄（`position:fixed; z-index:40`，DOM 位于 `</main>` 之后，不被 `#stage` 裁剪）用 `screenX/screenY` 位移（拖 `w/n` 边时窗口原点随指针移动，`clientX/Y` 会冻结）+ 实时 `/window/info` 矩形驱动 `POST /window/rect` 实现缩放，最小 320×400。
 - **窗口端点**（均为同源校验：`Origin` / `Sec-Fetch-Site` 不符返回 403，请求体 >1 KiB 返回 413）：
 
 | 端点 | 方法 | 说明 |
 |---|---|---|
-| `/window/info` | GET | 返回 `shell: "native"\|"chromium"`、`frameless`、`cornerPreference`、`maximized`、`minimized`、`rect`、`client{dpr}` |
+| `/window/info` | GET | 返回 `shell: "native"\|"chromium"`、`frameless`、`cornerPreference`（1 = `DWMWCP_DONOTROUND`）、`maximized`、`minimized`、`rect`、`client{dpr}`、`hwnd`、`style` |
 | `/window/minimize` | POST | 最小化（`IsIconic`） |
 | `/window/maximize` | POST | 最大化 |
 | `/window/restore` | POST | 还原 |
@@ -154,8 +154,7 @@ phonebeam ios            # 明确投 iOS
 | `/window/focus` | POST | 前置窗口 |
 | `/window/always-on-top` | POST | `{value}` → 真 `SetWindowPos(HWND_TOPMOST)`，prefs 落盘 |
 | `/window/remember` | POST | `{value}` 切换「记住窗口位置与大小」，prefs 落盘 |
-| `/window/drag` | POST | `{hit:'caption'}` 原生拖动标题栏 |
-| `/window/rect` | POST | 四边八角手柄缩放窗口矩形 |
+| `/window/rect` | POST | 设置窗口外框矩形（物理像素 `{x,y,w,h}`）：标题栏拖动移动、四边八角 `.rz` 手柄缩放共用 |
 
 ### 收起式工具栏与位置持久化
 
@@ -167,10 +166,10 @@ phonebeam ios            # 明确投 iOS
 ### 设置面板（标题栏齿轮）5 项真实生效
 
 1. **窗口置顶**：`POST /window/always-on-top {value}` → 真 `SetWindowPos(HWND_TOPMOST)`，prefs 落盘。
-2. **记住窗口位置与大小**：`POST /window/remember {value}`，落盘 `%LOCALAPPDATA%\PhoneBeam\window.json`，下次启动按保存的外框矩形打开。保存时过滤最小化图标态的假矩形（`-32000,-32000` / 199×34；`usable_rect()` + `IsIconic` 过滤，`save_rect` 再兜底校验），并按外框矩形减 insets 还原，避免「每次重启窗口长大一个边框」。
+2. **记住窗口位置与大小**：`POST /window/remember {value}`，落盘 `%LOCALAPPDATA%\PhoneBeam\window.json`，下次启动按保存的外框矩形打开（客户区 == 外框矩形，无需再减 insets）。保存时过滤最小化图标态的假矩形（`-32000,-32000` / 199×34；`usable_rect()` + `IsIconic` 过滤，`save_rect` 再兜底校验）。
 3. **AI 服务配置**：按钮，真正懒加载 `/ai.js` 后打开 AI 设置面板（共享 `async function ensureAIPanel()`，挂载后再打开；失败给 toast「AI 模块加载失败」）。
 4. **快捷键说明**：Esc 收起工具栏/返回、Backspace 删除、Enter 回车、滚轮滚动、右键返回、双击标题栏最大化、音量按钮长按连续调节。
-5. **版本信息**：实时显示 `PhoneBeam v0.1.0 · 端口 · 窗口句柄 · 窗口样式 · 无边框 是/否 · 圆角偏好 ROUND · 设备名`。
+5. **版本信息**：实时显示 `PhoneBeam v0.1.0 · 端口 · 窗口句柄 · 窗口样式 · 无边框 是/否 · 圆角偏好 <DWM 枚举值>`（去外框后固定为 `1` = `DWMWCP_DONOTROUND`）`· 设备名`。
 
 ### 嵌入与标签页模式不受影响
 
@@ -180,26 +179,14 @@ phonebeam ios            # 明确投 iOS
 
 同一台机器若同时跑另一个内嵌本二进制的宿主程序（其自带一份 `phonebeam.exe`），对方会周期性拉起自己的采集进程抢占同一台 ADB 设备，并会把本机其它 `phonebeam.exe` 进程的窗口最小化；这会打断推流并让窗口进图标态。这不是本程序逻辑缺陷，但同机多开时请使用不同端口 / 文件名运行。
 
-**本轮独立版截图（2026-12-18，Windows 11 + ONEPLUS A6000 真机 + iPhone 真机，真窗口 PrintWindow 截图，非 DOM 截图）**：
+**第四轮实机验收摘要（2026-12-18，Windows 11 + ONEPLUS A6000 真机 + iPhone 真机；真实 OS 鼠标操作 + 真实窗口取像素比对，验收产物不入库）**：
 
-| 场景 | 截图 |
-|---|---|
-| Android 主窗口（默认收起，仅右下角半圆） | `docs/screenshots/standalone-android-main-collapsed.png` |
-| Android 工具栏展开（半圆点击后浮层） | `docs/screenshots/standalone-android-dock-open.png` |
-| Android 工具栏拖动后（`#dock-grip` 拖拽，写入 `pb.dock`） | `docs/screenshots/standalone-android-dock-dragged.png` |
-| Android Esc 收起 | `docs/screenshots/standalone-android-esc-collapsed.png` |
-| Android 设置面板（标题栏齿轮，5 项） | `docs/screenshots/standalone-android-settings.png` |
-| Android AI 服务配置入口打开 AI 设置面板 | `docs/screenshots/standalone-android-ai-settings.png` |
-| Android 收起时手机 Dock 可见（真实鼠标可点电话图标） | `docs/screenshots/standalone-android-phone-dock-visible.png` |
-| Android 点击手机 Dock「电话」图标后（焦点切入拨号器） | `docs/screenshots/standalone-android-phone-dock-tapped.png` |
-| Android 最大化 | `docs/screenshots/standalone-android-maximized.png` |
-| iPhone 主窗口（默认收起，仅右下角半圆） | `docs/screenshots/standalone-ios-main-collapsed.png` |
-| iPhone 工具栏展开 | `docs/screenshots/standalone-ios-dock-open.png` |
-| iPhone 工具栏拖动后 | `docs/screenshots/standalone-ios-dock-dragged.png` |
-| iPhone 设置面板 | `docs/screenshots/standalone-ios-settings.png` |
-| iPhone Esc 收起 | `docs/screenshots/standalone-ios-esc-collapsed.png` |
-
-> 1440×960 浏览器视口截图是上一轮旧设计，本轮不再作为独立版验收依据；旧文件保留在 `docs/screenshots/` 供历史查阅。嵌入版 (`?embed=1`) 未改，截图仍为 `docs/screenshots/embed-*.png`。
+- **去透明外框**：`/window/info` 的 `rect` 与 `client` 完全一致（Android 586,6 363×804；iPhone 351×802；最大化 0,0 1920×1020），`cornerPreference:1`（`DWMWCP_DONOTROUND`）、`style:0x960B0000`；窗口四角与四边像素直接是页面内容，无白色/半透明外环（旧版同位置有 L/R/B 9px、T 1px 的非客户区白边）。
+- **标题栏拖动**（真实鼠标，100×60 CSS px 位移，dpr 1.25）：窗口 479,120 577×802 → 604,195，dx=125 / dy=75 物理像素，误差 0。
+- **四边八角 `.rz` 手柄缩放**：n / s / e / w / nw / ne / sw / se 八个方向逐一实测（30 CSS px ≈ 37–38 物理 px）全部生效；顶部 4px 命中 `.rz-*`，其余标题栏区域命中拖动。
+- **最大化 / 还原**：真点击 `#ab-max` → 0,0 1920×1020（`maximized:true`，图标切「还原」）→ 再点还原回 479,120 577×802；双击标题栏同样最大化 / 还原。
+- **工具栏 / 设置**：半圆 `#dock-fab` 点击展开、`#dock-grip` 拖动并写 `pb.dock`、Esc 收起；齿轮打开设置面板、Esc 关闭；「AI 服务配置」入口打开 AI 设置面板。
+- **平台覆盖**：Android 与 iPhone 真机均完成主窗口（默认收起）、工具栏展开 / 拖动 / Esc 收起、设置面板、AI 设置面板、最大化等状态验收。
 
 控制栏按钮（按设备平台自动显示/隐藏）：
 
@@ -233,7 +220,7 @@ phonebeam ios            # 明确投 iOS
 - 使用 `<script type="module">`、Vite/webpack 打包或由宿主项目托管/拷贝 `embed.js` 时，浏览器无法从脚本地址自动推导 PhoneBeam 端口：请显式写 `ws="ws://127.0.0.1:PORT/ws"`（或 `data-ws` / `window.PHONEBEAM_WS`）。
 - 宿主页面的 CSP 需在 `connect-src` 中允许 `ws://127.0.0.1:PORT`（以及 `script-src` 允许 `http://127.0.0.1:PORT`，如使用 `createAI` 还需 `http://127.0.0.1:PORT/ai.js`）。被拦截时组件会显示明确错误提示并触发 `error` 事件，不再静默停在“连接中…”。
 
-> **嵌入后画面不显示？** 先看宿主是否给了高度：iframe 必须写 `height` 或 `aspect-ratio`（浏览器默认 iframe 只有 150px 高）；`<phone-beam>` 不写宽高会使用 9:19.5 默认比例，但若父容器设了 `height:0`、`overflow:hidden` 或 `display:none` 仍会被裁剪。跨域 WebSocket 不校验 Origin，无需额外 CORS 配置；自动播放策略不影响解码（WebCodecs + canvas 不依赖 autoplay 手势）。完整宿主示例与排查表见 [examples/host-integration](examples/host-integration/README.md)（含 1440×960 与 480×900 窄屏验收截图）。
+> **嵌入后画面不显示？** 先看宿主是否给了高度：iframe 必须写 `height` 或 `aspect-ratio`（浏览器默认 iframe 只有 150px 高）；`<phone-beam>` 不写宽高会使用 9:19.5 默认比例，但若父容器设了 `height:0`、`overflow:hidden` 或 `display:none` 仍会被裁剪。跨域 WebSocket 不校验 Origin，无需额外 CORS 配置；自动播放策略不影响解码（WebCodecs + canvas 不依赖 autoplay 手势）。完整宿主示例与排查表见 [examples/host-integration](examples/host-integration/README.md)（已在 1440×960 与 480×900 窄屏下验收）。
 
 ### 2) 一行 iframe（零代码）
 
@@ -403,16 +390,16 @@ iPhone     ──USB───▶ DisplayService (HEVC) ───┘         ▲ 
                                                        └──────────── 触控 / 按键 / 文本 / 滚轮 ◀────────────────┘
 ```
 
-- **体积**：release 二进制 **3.40 MiB（3,567,616 B）**，较上一轮 Chrome `--app` 路线基线 3,296,256 B 增量 +271,360 B（+8.2%），仍在 3.5 MiB 门槛内；较早期 axum 版本 8.63 MB 减少约 65%。依赖仅 tokio/bytes/serde/serde_json/base64/log + 本地协议实现 + idevice，本轮新增 `tao` 0.34 / `wry` 0.50 与 `advapi32` 系统库。
+- **体积**：release 二进制 **3.40 MiB（3,566,080 B）**，较上一轮 Chrome `--app` 路线基线 3,296,256 B 增量 +269,824 B（+8.2%），仍在 3.5 MiB 门槛内；较早期 axum 版本 8.63 MB 减少约 65%。依赖仅 tokio/bytes/serde/serde_json/base64/log + 本地协议实现 + idevice，本轮新增 `tao` 0.34 / `wry` 0.50 与 `advapi32` 系统库。
 - **HTTP/WS 服务**：`src/server.rs` 为手写的极小实现（HTTP/1.1 解析、RFC6455 握手用内置 SHA-1、7/16/64 位帧长、掩码、分片、ping/pong/close，单帧上限 1 MB）。
 - **帧路径**：解码后的 AVCC/HVCC 样本只加 10 字节头，经 Hub 广播直写 TCP；`TCP_NODELAY` 开启，无转码、无重新封装。
 - **前端**：WebCodecs `VideoDecoder` + `optimizeForLatency`，`ctx.drawImage(frame, 0, 0)` 直接上屏；canvas 使用 `{ alpha: false, desynchronized: true }` 降低合成延迟。`?app=1` 为一体化独立窗口（零 padding、按设备宽高比铺满；超比例视口用 `canvas#ambient` 实时模糊帧填充；自绘标题栏 + 收起式可拖拽磨砂工具栏；文本框/AI 面板/确认条逐层向上避让；空状态隐藏占位画布）；工具栏与画面共用同一条 WebSocket，不增加额外连接或解码。帧率口径为“每秒解码帧数”，Android 静止 0 帧/解码 0 fps、iOS 静止约 20 fps 属于系统特性（并非卡顿），画面变化时两端均接近 60 fps。
-- **前端体积**：源文件保留在 `src/web/`（可读、Node 单测直接导入），`node scripts/minify-web.mjs` 用 esbuild 生成 `src/web/dist/` 并在 Rust 编译时内嵌；本轮 dist 合计 73,009 B（index.html 58,008 B、embed.js 15,001 B），AI JS 仍按需从 `src/web/ai/*` 加载。
+- **前端体积**：源文件保留在 `src/web/`（可读、Node 单测直接导入），`node scripts/minify-web.mjs` 用 esbuild 生成 `src/web/dist/` 并在 Rust 编译时内嵌；本轮 dist 合计 74,307 B（index.html 59,306 B、embed.js 15,001 B），AI JS 仍按需从 `src/web/ai/*` 加载。
 - **低延迟链路**：Android 默认 `--fps 0` 关闭软件帧率节流，避免 60 Hz 帧在 16.67 ms 边界被误丢；Android 视频 socket 使用 256 KiB 缓冲读取，N 长度转换单次扫描直写；服务端 WebSocket 视频帧以 vectored 写入避免每帧复制帧体，并对本地回环连接启用快速 ACK。
 - **iOS 输入**：HID 注入，返回=左边缘手势、多任务=双击 Home、滚轮=短滑动手势；只在参数集帧重解析 hvcC。
 - **开发者模式**：`src/devmode.rs` 通过 Apple AMFI 服务查询/触发；修复了原实现复用连接导致 `early eof` 的问题（每次请求新建 AMFI 连接）。
 
-实测基线（2026-12-18 第三轮，Windows 11 + ONEPLUS A6000 真机 + iPhone 真机，USB 在线，iOS 27.0，端口 18098）：独立版为无边框自建窗口，`/window/info` 显示 `shell:"native"`、`frameless:true`、`cornerPreference:2`，窗口样式 `0x960B0000`，不存在原生标题栏；拖动标题栏移动窗口、双击最大化/还原、最小化（`IsIconic=true`）、关闭、四边缩放（矩形由 383×830 → 441×880）全部可用。工具栏默认只有半圆（`dock-open` 不存在、`#side display:none`）；点击展开；拖到 y=150 并写入 `pb.dock={"open":true,"x":31,"y":150}`，刷新后仍在 (31,150)；Esc 收起。收起时用真实 OS 鼠标点击窗口内手机 Dock 的「电话」图标，设备焦点从 `net.oneplus.launcher` 变为 `com.android.dialer/com.oneplus.contacts.activities.OPDialtactsActivity`。设置项：置顶写 prefs 且 `info.alwaysOnTop=true`；记住窗口写 prefs，两次重启外框保持 700,120,420×800；AI 配置入口真的打开 AI 设置面板；版本信息实时显示端口/句柄/样式/圆角。FPS（`?app=1`，12×1s 采样，同时 adb 连续滑动）：空闲 avg **59.82**（sd 0.54，min 58.8），AI fake provider + dry-run avg **59.38**（sd 3.95，min 52.7）；对照上一轮基线空闲 59.76 / AI 59.72，空闲 +0.1%、AI **−0.57%**。
+实测基线（2026-12-18 第四轮，Windows 11 + ONEPLUS A6000 真机 + iPhone 真机，USB 在线，iOS 27.0，端口 18098）：独立版为无边框自建窗口，客户区与窗口外框完全重合（`/window/info` 返回 `shell:"native"`、`frameless:true`、`cornerPreference:1`、`style:"0x960B0000"`，`rect` 与 `client` 尺寸一致：Android 363×804、iPhone 351×802、最大化 1920×1020），不存在原生标题栏；无 DWM 圆角 / 边框 / frame extension，窗口四角与四边直接是页面内容，无外圈透明或半透明框。标题栏由 JS 指针事件拖动（100×60 CSS px 位移 → 125×75 物理 px，误差 0）、四边八角 `.rz` 手柄缩放（八方向逐一实测生效）、双击最大化/还原、最小化（`IsIconic=true`）、关闭全部可用。工具栏默认只有半圆（`dock-open` 不存在、`#side display:none`）；点击展开；拖到 y=150 并写入 `pb.dock={"open":true,"x":31,"y":150}`，刷新后仍在 (31,150)；Esc 收起。收起时用真实 OS 鼠标点击窗口内手机 Dock 的「电话」图标，设备焦点从 `net.oneplus.launcher` 变为 `com.android.dialer/com.oneplus.contacts.activities.OPDialtactsActivity`。设置项：置顶写 prefs 且 `info.alwaysOnTop=true`；记住窗口写 prefs，两次重启外框保持 700,120,420×800；AI 配置入口真的打开 AI 设置面板；版本信息实时显示端口/句柄/样式/圆角偏好（1）。FPS（12×1s 采样 + adb 连续滑动）：第三轮 `?app=1` 空闲 avg **59.82**（sd 0.54，min 58.8）、AI fake provider + dry-run avg **59.38**（sd 3.95，min 52.7）；第四轮复核（帧管线未改）`?embed=1` 空闲 avg **59.05**（sd 2.13，min 52.7）、`?app=1` AI fake provider + dry-run avg **59.75**（sd 0.59，min 58.7），同一水平（差值属环境噪声）。
 
 ## 目录结构
 
@@ -425,7 +412,7 @@ phonebeam/
 ├─ README.en.md              English documentation
 ├─ src/
 │  ├─ main.rs                Rust 核心 CLI：单设备自动选择、android/ios/list/probe/devmode、独立窗口拉起（desktop::open 失败回落 Chrome --app）与 profile 清理（非交互）
-│  ├─ desktop.rs             无边框 WebView2 窗口（tao 0.34 + wry 0.50，decorations(false)）：自绘标题栏拖动/缩放、置顶、记住几何、/window/* 端点
+│  ├─ desktop.rs             无边框 WebView2 窗口（tao 0.34 + wry 0.50，decorations(false) + with_undecorated_shadow(false) + with_resizable(false)）：客户区 == 外框矩形、置顶、记住几何、/window/* 端点
 │  ├─ server.rs              手写 HTTP/1.1 + WebSocket 服务（路由 /、/embed.js、/health、/ws）
 │  ├─ session.rs             Hub：广播码流、计数器、VideoConfig
 │  ├─ android.rs             Android 采集与控制
@@ -453,8 +440,8 @@ phonebeam/
 已验证（Windows 11 + ONEPLUS A6000 真机 + iPhone 真机，iOS 27.0）：
 
 - `cargo test --release` 通过（SHA-1 握手向量、AVCC/HVCC codec string）。
-- Android 真机（2026-12-18 第三轮，`ONEPLUS A6000`）：无边框自建 WebView2 独立窗口，画面按设备宽高比铺满内容区；标题栏自绘（设备名 + 状态点 + 设置/最小化/最大化/关闭），工具栏默认收起为右下角半圆按钮、展开后为可拖拽浮层；`?embed=1` 纯画面保持不变。真机交互验收：原生标题栏不存在（`style 0x960B0000`、`frameless:true`、`cornerPreference:2`），标题栏拖动移动、双击最大化/还原、最小化（`IsIconic=true`）、关闭、四边缩放（383×830 → 441×880）全部可用；工具栏默认只有半圆，展开后可拖到 (31,150) 并写入 `pb.dock`，刷新后保持，Esc 收起；收起时点击手机 Dock「电话」图标，焦点从 `net.oneplus.launcher` 切入拨号器；置顶、记住窗口、AI 配置入口、版本信息均验证通过。回归：`npm test` **281/281**、`cargo test --release` **47/47**（首轮曾因 `%TEMP%` 残留 `phonebeam-debug-test-*` / `phonebeam-mem-test-*` 目录导致 ai_debug/ai_memory 用例失败，清理后全绿）、API 29/29、embed 14/14、独立版 19/19、真实宿主 24/24、npm 包形态 5/5、Android §15 7/7、慢网关 7/7、真实 `gpt/auto` 独立版 7/7 + 内嵌版 8/8。
-- 第三轮独立版验收（2026-12-18）：release 二进制 **3,567,616 B**（3.40 MiB；较上一轮 Chrome `--app` 路线基线 3,296,256 B +271,360 B，+8.2%，≤3.5 MiB）；`src/web/dist` index.html 58,008 B、embed.js 15,001 B，合计 **73,009 B**（AI JS 按需从 `src/web/ai/*` 加载）。FPS（`?app=1`，12×1s 采样，同时 adb 连续滑动）：空闲 avg **59.82**（sd 0.54，min 58.8），AI fake provider + dry-run avg **59.38**（sd 3.95，min 52.7）；对照上一轮基线空闲 59.76 / AI 59.72，空闲 +0.1%、AI −0.57%。iPhone 真机本轮 USB 在线（iOS 27.0，端口 18098），主窗口/展开/拖动后/设置/Esc 收起共 5 张真机截图入库（见上文截图表），未复用旧版 iPhone 截图。
+- Android 真机（2026-12-18 第四轮，`ONEPLUS A6000`）：无边框自建 WebView2 独立窗口，画面按设备宽高比铺满内容区、贴齐窗口四边；标题栏自绘（设备名 + 状态点 + 设置/最小化/最大化/关闭），工具栏默认收起为右下角半圆按钮、展开后为可拖拽浮层；`?embed=1` 纯画面保持不变。真机交互验收：无原生标题栏、无 DWM 圆角 / 边框 / frame extension（`style 0x960B0000`、`frameless:true`、`cornerPreference:1`，`rect` 与 `client` 完全一致，窗口四角与四边像素即页面内容）；标题栏拖动（页面 JS 指针 + `POST /window/rect`，100×60 CSS px → 125×75 物理 px，误差 0）、双击最大化/还原、最小化（`IsIconic=true`）、关闭、四边八角 `.rz` 缩放（八方向均生效）全部可用；工具栏默认只有半圆，展开后可拖到 (31,150) 并写入 `pb.dock`，刷新后保持，Esc 收起；收起时点击手机 Dock「电话」图标，焦点从 `net.oneplus.launcher` 切入拨号器；置顶、记住窗口、AI 配置入口、版本信息均验证通过。回归：`npm test` **281/281**、`cargo test --release` **46/46**、`tests/app-layout.test.mjs` 14/14、API 29/29、embed 14/14、独立版 19/19、真实宿主 24/24、npm 包形态 5/5、Android §15 7/7、慢网关 7/7、真实 `gpt/auto` 独立版 7/7 + 内嵌版 8/8。
+- 第四轮独立版验收（2026-12-18）：release 二进制 **3,566,080 B**（3.40 MiB；较上一轮 Chrome `--app` 路线基线 3,296,256 B +269,824 B，+8.2%，≤3.5 MiB，余量 103,936 B）；`src/web/dist` index.html 59,306 B、embed.js 15,001 B，合计 **74,307 B**（AI JS 按需从 `src/web/ai/*` 加载）。FPS（12×1s 采样 + adb 连续滑动）：第三轮 `?app=1` 空闲 avg 59.82（sd 0.54，min 58.8）/ AI fake provider + dry-run 59.38（sd 3.95，min 52.7）；第四轮复核（帧管线未改）`?embed=1` 空闲 avg 59.05（sd 2.13，min 52.7）、`?app=1` AI fake provider + dry-run avg 59.75（sd 0.59，min 58.7）。iPhone 真机本轮 USB 在线（iOS 27.0，端口 18098），无边框窗口、去外框（`rect` == `client`）、标题栏拖动、收起式工具栏与设置面板均已真机验收。
 - 多设备选择：同时连接 Android 与 iPhone 时执行无参数 `phonebeam`，外层 Node CLI 列出两台设备并等待输入；输入 `2` 成功选择 iPhone 并启动独立窗口；Rust 核心直接运行遇到多设备时打印设备表并以退出码 2 返回，不读 stdin。
 - iOS 真机历史基线（重设计前，iPhone 13，iOS 27.0）：HEVC `hvc1.1.C0000006…` 1170×2532 解码正常；独立窗口自动切到 iOS 控制栏按钮（软键盘 / 唤醒 / 粘贴，隐藏静音 / 旋转 / 通知栏 / 快捷设置）；音量、文本输入、PNG 截图下载均无报错；静止约 20 fps（待机节拍，界面显示「静止」），连续横向滑动实测解码 49–57 fps（均值 50）；此前 WS 直连稳态 59–61 fps。第三轮（2026-12-18）iPhone 真机 USB 在线（iOS 27.0，端口 18098），无边框窗口、标题栏、收起式工具栏与设置面板均已真机验收。
 - 内嵌：`?embed=1`、`<phone-beam>` 自定义元素（含旧标签 `<phone-bridge>` 兼容别名）在 Chromium 中均成功解码出画面；`startPhoneBeam` / CLI 安装包在临时项目中实测可用；npm 包 `phonebeam/embed.js` 经 import map 导入可流式渲染并懒加载 `/ai.js`。
