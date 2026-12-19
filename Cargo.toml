@@ -1,6 +1,6 @@
 [package]
 name = "phonebeam"
-version = "0.1.13"
+version = "0.1.14"
 edition = "2021"
 description = "PhoneBeam — fast Android / iOS screen mirroring sidecar: one-command CLI, dark single-window mirror with rounded picture frame and floating pill control capsule, and drop-in web component / npm package for any project"
 license = "GPL-3.0-only"
