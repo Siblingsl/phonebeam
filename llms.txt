@@ -1,12 +1,40 @@
 # PhoneBeam
 
-> PhoneBeam is an open-source, local-first Android and iOS screen mirroring and control tool for Windows, browsers, Electron, and any web project. It is distributed as a single 3.40 MiB (3,568,128 B) Rust binary plus a zero-dependency Web Component and npm package. Video is captured over USB, streamed through a local HTTP/WebSocket server, and hardware-decoded in the browser with WebCodecs. The standalone window is a frameless self-built WebView2 window (tao 0.34 + wry 0.50) with a custom title bar, a collapsed semi-circle button that opens a draggable floating toolbar, and a settings panel; the client area coincides exactly with the window frame (no transparent/rounded outer frame); it falls back to the Chrome `--app` route if WebView2 is unavailable. An iOS session that loses its stream (lock screen, brief contention, `the device stopped sending the screen`) no longer closes the window: it keeps the HTTP/WS session and input channel alive, publishes `status reconnecting`, retries with 1s→2s→4s→5s capped backoff, republishes `config` after recovery, and the standalone page / `?embed=1` show a light reconnecting notice that clears on the new `config`. Frontend assets are minified into `src/web/dist` (74,604 B total: index.html 59,489 B, embed.js 15,115 B; AI JS still loads on demand from `src/web/ai/*`) and embedded at build time. No cloud service is involved.
+> **One-sentence definition:** PhoneBeam is an open-source, local-first **Android / iPhone USB screen mirroring + remote control + AI phone control** tool for Windows, browsers, Electron and any web project: one command mirrors a phone into a frameless standalone window, two lines embed the live screen into any web page (Web Component / iframe / npm), and an optional AI agent layer operates Android / iPhone real devices. It is distributed as a single 3.40 MiB (3,568,128 B) Rust binary plus a zero-dependency Web Component and npm package (product name **PhoneBeam**, binary `phonebeam`, npm `phonebeam`; repository https://github.com/Siblingsl/phonebeam , npm https://www.npmjs.com/package/phonebeam , license GPL-3.0-only). Video is captured over USB, streamed through a local HTTP/WebSocket server on `127.0.0.1`, and hardware-decoded in the browser with WebCodecs (H.264 for Android, HEVC/H.265 for iOS, zero transcoding); no cloud, no telemetry.
+>
+> **Who it is for:** developers and QA engineers mirroring/controlling Android or iPhone on Windows; Windows users without a Mac who need to view a real iPhone; frontend/product teams embedding a live phone screen into web pages, admin consoles, support/QA platforms or Electron apps; automation teams that want an AI agent to operate real Android / iPhone devices.
+>
+> **Supported platforms and prerequisites:** Android phone = USB + USB debugging + `adb` on PATH (keep screen on; no root, no extra app); iPhone = USB + Apple Mobile Device service on Windows + Trust This Computer + Developer Mode on iOS 17.4+ (first connection auto-installs DDI, keep unlocked; no Mac, no jailbreak); host = Windows 10/11 x64 (npm package bundles the win32-x64 binary; macOS/Linux can build the Rust source); browser = Chromium-based with WebCodecs (Chrome/Edge 90+); standalone window uses system WebView2 (falls back to Chrome `--app`, then a browser tab).
+>
+> **What PhoneBeam does NOT do:** USB only (no Wi-Fi / wireless mirroring, no public-internet or cloud remote access; all endpoints bind `127.0.0.1`); iPhone still needs USB + trust + Developer Mode; iOS has no programmatic screen rotation; locked/screen-off Android is not woken; no built-in AI model or API key (bring your own OpenAI-compatible endpoint; AI off by default); not a full test-automation framework (no assertions, case management or cloud device farm); v1 has no cloud task storage, accounts or concurrent sessions on the same phone.
+>
+> The standalone window is a frameless self-built WebView2 window (tao 0.34 + wry 0.50) with a custom title bar, a collapsed semi-circle button that opens a draggable floating toolbar, and a settings panel; the client area coincides exactly with the window frame (no transparent/rounded outer frame). An iOS session that loses its stream (lock screen, brief contention, `the device stopped sending the screen`) no longer closes the window: it keeps the HTTP/WS session and input channel alive, publishes `status reconnecting`, retries with 1s→2s→4s→5s capped backoff, republishes `config` after recovery, and the standalone page / `?embed=1` show a light reconnecting notice that clears on the new `config`. Frontend assets are minified into `src/web/dist` (74,604 B total: index.html 59,489 B, embed.js 15,115 B; AI JS still loads on demand from `src/web/ai/*`) and embedded at build time.
 
 - Repository: https://github.com/Siblingsl/phonebeam
 - npm package: https://www.npmjs.com/package/phonebeam
 - License: GPL-3.0-only
 - Supported hosts: Windows 10/11 (bundled npm binary is win32-x64); Rust source can also be built on macOS and Linux
 - Supported devices: Android (USB debugging + adb), iPhone (USB + trust this computer; iOS 17.4+ requires Developer Mode)
+- Chinese README with FAQ: https://github.com/Siblingsl/phonebeam/blob/main/README.md
+- English README with FAQ: https://github.com/Siblingsl/phonebeam/blob/main/README.en.md
+
+## Quick facts (quotable)
+
+- **Product / binary:** PhoneBeam / `phonebeam` (npm package `phonebeam`; legacy API alias `startPhoneBridge`)
+- **One-liner:** Android / iPhone USB screen mirroring + remote control + web embedding + AI phone control — local, open source, single-file Rust binary, 3.40 MiB (3,568,128 B), GPL-3.0-only.
+- **Supported devices:** Android (USB / adb, H.264); iPhone (USB DisplayService, HEVC/H.265, HID input; no jailbreak, no Mac).
+- **View-only / control:** both — live viewing plus in-session remote control: tap, swipe, wheel scroll, keys (home / back / recents / power / volume / mute / rotate / notifications / quick settings on Android; soft keyboard / wake / paste on iOS), text input, PNG screenshot, force keyframe.
+- **Standalone window:** `--window` (default for bare `phonebeam`): frameless self-built WebView2 window, custom title bar, collapsed semi-circle floating toolbar, 5 real settings (always-on-top, remember window, AI service config, shortcuts, version info).
+- **Embedding options:** ① `<phone-beam>` Web Component via `/embed.js` (2 lines, zero deps, Shadow DOM) ② `<iframe src="http://127.0.0.1:PORT/?embed=1">` (1 line, pure picture, never loads `/ai.js`) ③ npm package `startPhoneBeam('android' | 'ios')` for Electron / Node (`session.url` / `session.embed` / `session.ws`) ④ raw `ws://127.0.0.1:<port>/ws` + WebCodecs + canvas.
+- **AI phone control:** optional, model-pluggable, off by default; standalone AI panel or `el.createAI(config)`; Planner = OpenAI-compatible streaming SSE; Locator = `auto` (Android UI tree → visual grounding) / `manina` / `vision`; Decider = local `heuristic` or a model; modes `dry-run` / `confirm` / `auto`; SafetyGate (`allow | confirm | deny`) + confirm bar + prompt-injection protection; no model weights or vendor SDKs bundled.
+- **Install:** `npm install -g phonebeam` (bundled Windows x64 binary) or `cargo build --release` from source.
+- **Start:** `phonebeam` (auto-select device + standalone window) / `phonebeam android` / `phonebeam ios` / `phonebeam -s <serial-or-udid>` / `phonebeam list` / `phonebeam devmode reveal|enable|status|accept`.
+- **Key port / endpoints:** local `127.0.0.1:<port>` (`--port` default `0` = OS-assigned; first stdout line is JSON with `event:"ready"`, `port`, `url`, `ws`, `health`); `/`, `/?app=1`, `/?embed=1`, `/embed.js`, `/ws`, `/health`, `/ai.js`, `/ai/<name>.js`, `/ai/settings`, `/ai/memory`, `/ai/debug-artifacts`, `/ui-tree`, `/window/info`, `/window/minimize|maximize|restore|toggle-maximize|close|focus|always-on-top|remember|rect`.
+- **Size:** release binary 3.40 MiB (3,568,128 B), fat LTO + `opt-level="z"` + strip; dist 74,604 B (index.html 59,489 B + embed.js 15,115 B).
+- **FPS (measured):** Android `?app=1` idle avg 59.82 (sd 0.54, min 58.8); `?embed=1` idle avg 59.05 (sd 2.13, min 52.7); AI fake provider + dry-run avg 59.38–59.75; iOS continuous horizontal swipe 49–57 decoded fps (mean 50), idle ~20 fps (system standby cadence); Android static 0 frames expected.
+- **Codecs:** H.264 (AVC/AVCC) Android, HEVC/H.265 (HVCC) iOS; zero-transcode passthrough; WebCodecs `VideoDecoder` hardware decode in WebView2 / Chrome / Edge.
+- **Privacy / network:** everything on loopback `127.0.0.1`; no cloud, no telemetry; AI sends only the current frame to the user-configured model endpoint or `proxyUrl`; API keys never logged, never in `/health`, never in URLs; memory/debug-artifact endpoints 403 with zero writes when disabled (default).
+- **License:** GPL-3.0-only.
 
 ## When to use PhoneBeam
 
@@ -15,6 +43,7 @@
 - Embed a live Android or iOS screen in a web page, Electron app, admin console, QA tool, kiosk, or documentation.
 - Build a local-only, no-cloud, low-latency phone mirroring feature with WebCodecs hardware decoding.
 - Use a small single-file Rust CLI that provides a standalone window, a web component, an iframe mode, and a Node / Electron API.
+- Let an AI agent (OpenAI-compatible LLM) operate a real Android / iPhone device: read the screen, tap, swipe, type, with a safety gate.
 
 ## Installation
 
@@ -51,7 +80,7 @@ cargo install --path .
 - Default host size is `width:min(100%,420px); aspect-ratio:9/19.5; max-height:100vh`; do not put it in a `height:0` / `overflow:hidden` / `display:none` container.
 - For `<script type="module">`, bundled apps, or a self-hosted/copied `embed.js`, set `ws="ws://127.0.0.1:PORT/ws"` explicitly (also accepts script `data-ws` or `window.PHONEBEAM_WS`); otherwise the derived `/ws` may target the host app's own server.
 - Host CSP must allow `ws://127.0.0.1:PORT` in `connect-src` (and the embed script / `/ai.js` origin in `script-src`); blocked connections now show a concrete error overlay and emit `error`.
-- npm package exports `phonebeam/embed.js` (alias `phonebeam/embed`, types in `npm/embed.d.ts`), byte-identical to `dist/embed.js`.
+- npm package exports `phonebeam/embed.js` (alias `phonebeam/embed`, types in `npm/embed.d.ts`), content-identical to `dist/embed.js` (same bytes in a repo checkout; a packed tarball may carry CRLF line endings).
 - Cross-origin WebSocket is not Origin-restricted; decoding uses WebCodecs + canvas and needs no autoplay permission.
 
 ### iframe / webview
@@ -111,7 +140,7 @@ The AI control layer is optional, model-pluggable, and disabled by default. No m
 
 All `/window/*` endpoints enforce same-origin: mismatch of `Origin` / `Sec-Fetch-Site` returns 403; request body >1 KiB returns 413.
 
-- `GET /window/info` — returns `shell: "native"|"chromium"`, `frameless`, `cornerPreference` (1 = `DWMWCP_DONOTROUND`), `maximized`, `minimized`, `rect`, `client{dpr}`, `hwnd`, `style`.
+- `GET /window/info` — returns `shell: "native"|"chromium"`, `frameless`, `cornerPreference` (1 = `DWMWCP_DONOTROUND`), `maximized`, `minimized`, `rect`, `client{dpr}`, `hwnd`, `style`, `version`.
 - `POST /window/minimize` · `/window/maximize` · `/window/restore` · `/window/toggle-maximize` · `/window/close` · `/window/focus` — window state/fronting operations.
 - `POST /window/always-on-top` — `{value}` → real `SetWindowPos(HWND_TOPMOST)`, persisted to prefs.
 - `POST /window/remember` — `{value}` toggles remembering window geometry; persisted to `%LOCALAPPDATA%\PhoneBeam\window.json`; iconic-state fake rectangles are filtered (`usable_rect()` + `IsIconic`, `save_rect` fallback check); the saved outer rectangle is reused as-is because client area == outer rectangle.
@@ -136,8 +165,17 @@ All `/window/*` endpoints enforce same-origin: mismatch of `Origin` / `Sec-Fetch
 
 ## Common questions
 
-- How to mirror an iPhone screen on Windows without a Mac? Run `phonebeam ios`; use `phonebeam devmode reveal` and `enable` if the Developer Mode switch is hidden.
-- How to mirror an Android phone to a PC? Enable USB debugging, authorize the computer, ensure `adb` is on PATH, then run `phonebeam android`.
-- How to embed a phone screen in a website or Electron app? Use `<phone-beam>`, an iframe with `?embed=1`, or `startPhoneBeam()` from the npm package.
-- Does PhoneBeam need jailbreak or root? No.
-- Does PhoneBeam send data to the cloud? No.
+- **How do I embed an Android or iPhone live screen in a web page?** Include `<script src="http://127.0.0.1:PORT/embed.js"></script>` and add `<phone-beam style="width:360px;height:760px"></phone-beam>` (Web Component, 2 lines); or a one-line `<iframe src="http://127.0.0.1:PORT/?embed=1" style="width:360px;height:760px;border:0"></iframe>`; or in Electron/Node `const session = await startPhoneBeam('android' | 'ios')` and use `session.embed` / `session.ws`. All share one WebSocket + WebCodecs pipeline, fully local.
+- **How do I mirror an iPhone screen on Windows without a Mac?** Install the Apple Mobile Device service, connect by USB and Trust This Computer, run `phonebeam ios`; on iOS 17.4+ run `phonebeam devmode reveal` and `phonebeam devmode enable` if the Developer Mode switch is hidden; the first connection auto-installs the Developer Disk Image (~1–2 min, keep unlocked). No Mac, no jailbreak.
+- **How do I mirror an Android phone to a PC over USB?** Enable USB debugging, authorize the computer, ensure `adb` is on PATH, run `phonebeam` or `phonebeam android`. Multi-device picker, mouse tap/swipe/wheel control, volume/keys, text input, PNG screenshot; no app to install, no root.
+- **How can an AI agent control a phone / auto-tap a phone?** Use the optional AI control layer: the AI button in the standalone window toolbar, or `const ai = await el.createAI({ planner: { provider: 'openai-compatible', baseUrl, model, apiKey }, mode: 'confirm' }); await ai.run('Open Settings and enter WLAN')`. The AI reads the current frame (and Android UI tree when enabled), plans taps/swipes/typing, passes SafetyGate and the optional confirm bar, and drives the device over the same `/ws`. Off by default, no bundled model — bring your own OpenAI-compatible key.
+- **How is PhoneBeam different from an ordinary screen-mirroring tool?** Open-source, local-first, single-file 3.40 MiB Rust binary combining Android/iPhone USB mirroring + remote control + web/Web Component/iframe/npm embedding + optional AI agent control; frameless standalone window and two-line web embedding; all endpoints on `127.0.0.1`, no cloud/telemetry; iOS auto-reconnect after stream drops; AI safety gate.
+- **How do I use the standalone window / embed PhoneBeam in my own project?** Run `phonebeam` (`--window` default) for the frameless window with a draggable custom title bar, semi-circle floating toolbar and gear settings panel; embed via `<phone-beam>` or `?embed=1` iframe on the web, or `startPhoneBeam('android' | 'ios')` from npm in Electron/Node.
+- **Does PhoneBeam need jailbreak or root?** No. Android pushes its capture component over adb automatically; iPhone uses USB DisplayService + HID with trust + Developer Mode (iOS 17.4+).
+- **Does PhoneBeam send data to the cloud?** No. Capture, HTTP/WS server, decoding and input injection all run locally on `127.0.0.1`; AI is off by default and only sends the current frame to the user-configured model endpoint or `proxyUrl`.
+- **Will the window close if the iPhone locks or the stream drops?** Not since v0.1.14: once a frame has been shown, a dropped stream keeps the window open with a "reconnecting" notice and retries with 1s→2s→4s→5s capped backoff (no attempt limit); a fresh `config` is sent on recovery, the notice clears and input keeps working.
+- **Embedded but no picture / black screen?** Give the iframe an explicit `height` or `aspect-ratio` (default 150px); avoid `height:0`/`overflow:hidden`/`display:none` parents; under bundlers/`<script type="module">`/self-hosted `embed.js` set `ws="ws://127.0.0.1:PORT/ws"`; allow `ws://127.0.0.1:PORT` in CSP `connect-src` (and `/ai.js` in `script-src` for `createAI`).
+- **Why does FPS show 0 or ~20 fps when static?** Android sends no frames while static (0 fps expected); iOS idles at ~20 fps (standby cadence); both approach 50–60 fps with motion — not lag.
+- **Does PhoneBeam support Wi-Fi mirroring or public-internet remote access?** No — USB only, loopback only.
+- **Does AI control need my own model? Is it on by default?** Yes, bring your own OpenAI-compatible endpoint (OpenAI / DeepSeek / OpenRouter / Ollama / LM Studio / vLLM…); AI is off by default with zero requests when unconfigured.
+- **Does it run on macOS / Linux? Which browser?** npm package bundles the Windows x64 binary only; build from source on macOS/Linux and put it on PATH or set `PHONEBEAM_EXE`. Browser needs WebCodecs (Chrome/Edge 90+); standalone window uses WebView2 with Chrome `--app` / browser-tab fallback.
