@@ -243,14 +243,6 @@
   <div id="stats">—</div>
 </header>
 <main id="stage">
-  <div class="rz rz-n"  data-dir="n"  aria-hidden="true"></div>
-  <div class="rz rz-s"  data-dir="s"  aria-hidden="true"></div>
-  <div class="rz rz-w"  data-dir="w"  aria-hidden="true"></div>
-  <div class="rz rz-e"  data-dir="e"  aria-hidden="true"></div>
-  <div class="rz rz-nw" data-dir="nw" aria-hidden="true"></div>
-  <div class="rz rz-ne" data-dir="ne" aria-hidden="true"></div>
-  <div class="rz rz-sw" data-dir="sw" aria-hidden="true"></div>
-  <div class="rz rz-se" data-dir="se" aria-hidden="true"></div>
   <canvas id="ambient" width="160" height="90" aria-hidden="true"></canvas>
   <canvas id="screen" width="16" height="9"></canvas>
   <button id="dock-fab" title="控制栏（点击展开 / 收起）" aria-label="控制栏" aria-expanded="false"><svg><use href="#i-chev"/></svg></button>
@@ -446,6 +438,16 @@
 
   <div id="toast" class="toast"></div>
 </main>
+<!-- Resize grips live outside <main>: #stage is inset 36px from the top and clips its contents,
+     so grips nested inside it could not be hit along the window's top edge. -->
+<div class="rz rz-n"  data-dir="n"  aria-hidden="true"></div>
+<div class="rz rz-s"  data-dir="s"  aria-hidden="true"></div>
+<div class="rz rz-w"  data-dir="w"  aria-hidden="true"></div>
+<div class="rz rz-e"  data-dir="e"  aria-hidden="true"></div>
+<div class="rz rz-nw" data-dir="nw" aria-hidden="true"></div>
+<div class="rz rz-ne" data-dir="ne" aria-hidden="true"></div>
+<div class="rz rz-sw" data-dir="sw" aria-hidden="true"></div>
+<div class="rz rz-se" data-dir="se" aria-hidden="true"></div>
 <footer>
   <button data-key="back" title="Esc">返回</button>
   <button data-key="home">主页</button>
@@ -1262,17 +1264,65 @@
     setDockOpen(saved ? saved.open : false);
   }
 
-  // Title bar: native move loop, double click maximise, window buttons.
+  // Title bar: pointer-driven move. We read screenX/screenY (true desktop cursor position —
+  // clientX stays frozen because the window moves with the pointer) and drive POST /window/rect
+  // with physical-pixel deltas, so the drag behaves identically in the native WebView2 shell and
+  // the Chromium fallback. A 3px threshold keeps button clicks and double-click maximise intact.
   if (appbarEl) {
+    let drag = null;
+    const onTitleDragMove = (e) => {
+      if (!drag || e.pointerId !== drag.id || !drag.base) return;
+      const dx = e.screenX - drag.sx, dy = e.screenY - drag.sy;
+      if (!drag.moved) {
+        if (dx * dx + dy * dy < 9) return;
+        drag.moved = true;
+        appbarEl.classList.add('dragging');
+      }
+      const now = performance.now();
+      if (now - drag.last < 16) return;
+      drag.last = now;
+      winPost('rect', {
+        x: Math.round(drag.base.x + dx * drag.dpr),
+        y: Math.round(drag.base.y + dy * drag.dpr),
+        w: drag.base.w,
+        h: drag.base.h,
+      });
+    };
+    const endTitleDrag = (e) => {
+      if (!drag || (e && e.pointerId !== drag.id)) return;
+      const d = drag;
+      drag = null;
+      appbarEl.classList.remove('dragging');
+      appbarEl.removeEventListener('pointermove', onTitleDragMove);
+      appbarEl.removeEventListener('pointerup', endTitleDrag);
+      appbarEl.removeEventListener('pointercancel', endTitleDrag);
+      appbarEl.removeEventListener('lostpointercapture', endTitleDrag);
+      try { appbarEl.releasePointerCapture(d.id); } catch (_) {}
+      if (d.moved) refreshWindowState().then(() => layout());
+    };
     appbarEl.addEventListener('pointerdown', (e) => {
       if (!win.managed || e.button !== 0) return;
       if (e.target.closest('button')) return;
-      if (e.detail > 1) return; // second click of a double click
-      winPost('drag', { hit: 'caption' });
+      if (e.detail > 1 || win.maximized) return; // second click of a double click; never move while maximized
+      try { appbarEl.setPointerCapture(e.pointerId); } catch (_) {}
+      const id = e.pointerId;
+      drag = { id, sx: e.screenX, sy: e.screenY, base: null, dpr: window.devicePixelRatio || 1, moved: false, last: 0 };
+      appbarEl.addEventListener('pointermove', onTitleDragMove);
+      appbarEl.addEventListener('pointerup', endTitleDrag);
+      appbarEl.addEventListener('pointercancel', endTitleDrag);
+      appbarEl.addEventListener('lostpointercapture', endTitleDrag);
+      // Fresh rect from the server: the window may have been moved by the OS or another app since
+      // the last refresh, and a stale base would make the window jump on the first move.
+      winInfo().then((info) => {
+        if (!drag || drag.id !== id || !info || !info.rect) return;
+        drag.base = info.rect;
+        if (info.client && info.client.dpr) drag.dpr = info.client.dpr;
+        win.info = info;
+      });
     });
     appbarEl.addEventListener('dblclick', (e) => {
       if (!win.managed || e.target.closest('button')) return;
-      winPost('toggle-maximize', {}).then((r) => { win.maximized = !!(r && r.maximized); syncMaxIcon(); layout(); });
+      winPost('toggle-maximize', {}).then((r) => { win.maximized = !!(r && r.maximized); syncMaxIcon(); layout(); refreshWindowState(); });
     });
   }
   $('ab-min').addEventListener('click', () => { if (win.managed) winPost('minimize', {}); });
@@ -1291,22 +1341,24 @@
       e.preventDefault();
       e.stopPropagation();
       try { h.setPointerCapture(e.pointerId); } catch (_) {}
-      const info = win.info && win.info.rect ? win.info : await winInfo();
+      // Grab the pointer position now (the event is frozen), then always re-read the live rect:
+      // the window may have been moved or resized from outside (OS snap, script, another
+      // /window/rect caller) since the last refresh, and a stale base would jump on first move.
+      // screenX/screenY (not clientX/clientY): dragging a w/n edge moves the window origin with
+      // the pointer, which would freeze the client coordinates and turn the resize into a move.
+      const sx = e.screenX, sy = e.screenY;
+      const info = (await winInfo()) || (win.info && win.info.rect ? win.info : null);
       if (!info || !info.rect) return;
       const dpr = (info.client && info.client.dpr) || window.devicePixelRatio || 1;
-      rz = { dir: h.dataset.dir, base: info.rect, sx: e.clientX, sy: e.clientY, dpr, last: 0 };
+      rz = { dir: h.dataset.dir, base: info.rect, sx, sy, dpr, last: 0 };
       h.addEventListener('pointermove', onResizeMove);
       h.addEventListener('pointerup', endResize);
       h.addEventListener('pointercancel', endResize);
     });
   });
-  function onResizeMove(e) {
-    if (!rz) return;
-    const now = performance.now();
-    if (now - rz.last < 16) return;
-    rz.last = now;
-    const dx = Math.round((e.clientX - rz.sx) * rz.dpr);
-    const dy = Math.round((e.clientY - rz.sy) * rz.dpr);
+  function applyResize(e) {
+    const dx = Math.round((e.screenX - rz.sx) * rz.dpr);
+    const dy = Math.round((e.screenY - rz.sy) * rz.dpr);
     let { x, y, w, h } = rz.base;
     if (rz.dir.includes('e')) w += dx;
     if (rz.dir.includes('s')) h += dy;
@@ -1316,7 +1368,16 @@
     if (h < 400) { if (rz.dir.includes('n')) y = rz.base.y + rz.base.h - 400; h = 400; }
     winPost('rect', { x, y, w, h });
   }
+  function onResizeMove(e) {
+    if (!rz) return;
+    const now = performance.now();
+    if (now - rz.last < 16) return;
+    rz.last = now;
+    applyResize(e);
+  }
   function endResize(e) {
+    // Flush the final pointer position (the last move may have been throttled).
+    if (rz && (!e || e.type === 'pointerup')) applyResize(e);
     const h = e.currentTarget;
     h.removeEventListener('pointermove', onResizeMove);
     h.removeEventListener('pointerup', endResize);
