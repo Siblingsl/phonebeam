@@ -22,9 +22,10 @@ PhoneBeam 把 Android / iOS 采集会话、本地 HTTP + WebSocket 服务、浏�
   - **设置面板 5 项真实生效**：窗口置顶、记住窗口位置与大小、AI 服务配置、快捷键说明、版本信息（详见下文「独立窗口」章节）。
   - `?embed=1` 完全不受影响：仍是纯画面，不显示标题栏、半圆按钮、工具栏、缩放手柄或设置面板，不请求 `/window/info`、不加载 `/ai.js`；浏览器标签页模式同样不受影响。
 - **内嵌到任何项目**：`<script src="…/embed.js">` + `<phone-beam>` 两行接入，或一行 `iframe`，或 npm 包在 Electron/Node 主进程一行 `startPhoneBeam('ios')`。
-- **极致体积**：release 单文件 **3.40 MiB（3,566,080 B）**，相较上一轮 Chrome `--app` 路线基线 3,296,256 B 增量 **+269,824 B（+8.2%）**，仍在 3.5 MiB（3,670,016 B）门槛内，余量 103,936 B；构建仍为 fat LTO + `opt-level="z"` + strip，新增 `build.rs` 只做 `cargo:rustc-link-lib=advapi32`。前端资源统一压缩到 `src/web/dist`：index.html 59,306 B、embed.js 15,001 B，合计 **74,307 B**（AI JS 仍按需从 `src/web/ai/*` 加载）。
+- **极致体积**：release 单文件 **3.40 MiB（3,568,128 B）**，相较上一轮 Chrome `--app` 路线基线 3,296,256 B 增量 **+271,872 B（+8.2%）**，仍在 3.5 MiB（3,670,016 B）门槛内，余量 101,888 B；构建仍为 fat LTO + `opt-level="z"` + strip，新增 `build.rs` 只做 `cargo:rustc-link-lib=advapi32`。前端资源统一压缩到 `src/web/dist`：index.html 59,489 B、embed.js 15,115 B，合计 **74,604 B**（AI JS 仍按需从 `src/web/ai/*` 加载）。
 - **高帧率与低开销**：码流零转码直通，WebView2 / Chrome/Edge 硬件解码；Android 默认不设软件帧率上限（`--fps 0`，跟随设备刷新率；本轮 `?app=1` 12×1s 采样、同时 adb 连续滑动：空闲 avg **59.82**（sd 0.54，min 58.8），AI fake provider + dry-run avg **59.38**（sd 3.95，min 52.7）；对照上一轮基线空闲 59.76 / AI 59.72，空闲 +0.1%、AI **−0.57%**，远低于「AI 降幅 ≤3%」的线）；iOS 静止约 20 fps 属于系统待机节拍。独立窗口的 AI 面板、确认条与文本输入条相对展开后的工具栏逐层向上避让，互不重叠、不遮挡工具栏。
 - **无需 Mac 开 iOS 开发者模式**：`phonebeam devmode reveal` 让 iPhone 的「开发者模式」开关显形，`enable` 请求开启并重启。
+- **iOS 断流自动重连**：iPhone 串流中途中断（锁屏 / 短暂被其它程序占用 / `the device stopped sending the screen`）时不再报错关闭窗口。HTTP/WS 会话与输入通道保持存活，按 **1s → 2s → 4s → 5s 封顶** 的指数退避持续重连：重新 `Link::usb`、重新取 `screen()`、重建 `Hid` 与 `watch::orientation`、重新启动 `mirror::stream`；断流期间 hub 发布 `status reconnecting`（`detail` 提示解锁亮屏并关闭其它占用同一设备的投屏程序），恢复后重发 `config`（`frameGeneration` 递增），独立窗口（`?app=1`）与 `?embed=1` 显示轻量「连接中断，正在重连…」提示并在新 `config` 到达后自动清除（`?embed=1` 仍不加载 `/ai.js`）；重连期间到达的控制消息留在队列里不丢、恢复后继续生效；只有输入通道关闭（正常停止/退出）才发布 `ended` 并关窗。详见 `docs/AI_CONTROL_DEVELOPMENT.md` §24。
 
 ## 适用场景
 
@@ -177,7 +178,7 @@ phonebeam ios            # 明确投 iOS
 
 ### 已知限制：同机多开
 
-同一台机器若同时跑另一个内嵌本二进制的宿主程序（其自带一份 `phonebeam.exe`），对方会周期性拉起自己的采集进程抢占同一台 ADB 设备，并会把本机其它 `phonebeam.exe` 进程的窗口最小化；这会打断推流并让窗口进图标态。这不是本程序逻辑缺陷，但同机多开时请使用不同端口 / 文件名运行。
+同一台机器若同时跑另一个内嵌本二进制的宿主程序（其自带一份 `phonebeam.exe`），对方会周期性拉起自己的采集进程抢占同一台 ADB 设备，并会把本机其它 `phonebeam.exe` 进程的窗口最小化；这会打断推流并让窗口进图标态。这不是本程序逻辑缺陷，但同机多开时请使用不同端口 / 文件名运行。iOS 上另一个实例占用同一台 iPhone 时同样会互抢 DisplayService 串流：自 v0.1.14 起本程序不会退出，而是显示「连接中断，正在重连…」并在对方释放后自动恢复画面与输入（实测约 1–2 s 内重连成功）。
 
 **第四轮实机验收摘要（2026-12-18，Windows 11 + ONEPLUS A6000 真机 + iPhone 真机；真实 OS 鼠标操作 + 真实窗口取像素比对，验收产物不入库）**：
 
@@ -440,6 +441,7 @@ phonebeam/
 已验证（Windows 11 + ONEPLUS A6000 真机 + iPhone 真机，iOS 27.0）：
 
 - `cargo test --release` 通过（SHA-1 握手向量、AVCC/HVCC codec string）。
+- **iOS 断流自动重连（2026-12-19 第五轮，v0.1.14）**：iPhone 13 真机（iOS 27.0，HEVC 1170×2532）独立窗口（端口 18098）解锁亮屏持续 streaming；以「启动第二个 `phonebeam.exe` 实例短暂占用同一台 iPhone 后退出」人为制造断流：约 8.8 s 后会话进入 `reconnecting`（页面 overlay 显示「连接中断，正在重连…」+ detail、状态点 `dot warn`、标题栏「重连中…」，`/health` 的 `error` 保持 `null`），约 1 s 后首个退避重连成功（约 10.3 s 回到 `streaming`，`frameGeneration` 5→6，新 `config` 到达后 overlay 自动清除、状态点恢复 `dot ok`）；停掉第二实例后持续 `streaming`（120 s 时 frames 2811、`err` 为空），进程与窗口全程未关闭。恢复后 HID 控制有效：tap Dock 电话图标（0.14, 0.94）再按 home 键，窗口像素差 A→B **84.2%**（24,612/29,232）、B→C **84.2%**（24,605/29,232）、A→C **0.1%**（16/29,232）。60 s 持续占用对抗中共自动重连 4 次，占用结束后稳定；日志为先 `WARN phonebeam::ios: ios session: stream interrupted (...); ... retrying in 1s (attempt 1)`、随后新的 `screen: RTP stream <新 ssrc>`。回归：`cargo test --release` **54/54**（含 6 个 iOS 重连单测 + 1 个 session 状态单测；修复 `ai_debug` 测试共用临时目录的偶发互踩后再连续 20 次全绿）、`npm test` **292/292**（新增 `tests/ios-reconnect.test.mjs` 6 项）、`embed-test` **14/14**、`app-test` **19/19**（均对新构建的 Android 18099 实例）；Android（新构建 0.1.13）独立窗口 `/window/info` `version: 0.1.13`、`rect == client` 586,6 363×804、`frameless:true`、`cornerPreference:1`，`/health` streaming。验收用窗口截图仅保存在系统临时目录并已全部删除，不入库。
 - Android 真机（2026-12-18 第四轮，`ONEPLUS A6000`）：无边框自建 WebView2 独立窗口，画面按设备宽高比铺满内容区、贴齐窗口四边；标题栏自绘（设备名 + 状态点 + 设置/最小化/最大化/关闭），工具栏默认收起为右下角半圆按钮、展开后为可拖拽浮层；`?embed=1` 纯画面保持不变。真机交互验收：无原生标题栏、无 DWM 圆角 / 边框 / frame extension（`style 0x960B0000`、`frameless:true`、`cornerPreference:1`，`rect` 与 `client` 完全一致，窗口四角与四边像素即页面内容）；标题栏拖动（页面 JS 指针 + `POST /window/rect`，100×60 CSS px → 125×75 物理 px，误差 0）、双击最大化/还原、最小化（`IsIconic=true`）、关闭、四边八角 `.rz` 缩放（八方向均生效）全部可用；工具栏默认只有半圆，展开后可拖到 (31,150) 并写入 `pb.dock`，刷新后保持，Esc 收起；收起时点击手机 Dock「电话」图标，焦点从 `net.oneplus.launcher` 切入拨号器；置顶、记住窗口、AI 配置入口、版本信息均验证通过。回归：`npm test` **281/281**、`cargo test --release` **46/46**、`tests/app-layout.test.mjs` 14/14、API 29/29、embed 14/14、独立版 19/19、真实宿主 24/24、npm 包形态 5/5、Android §15 7/7、慢网关 7/7、真实 `gpt/auto` 独立版 7/7 + 内嵌版 8/8。
 - 第四轮独立版验收（2026-12-18）：release 二进制 **3,566,080 B**（3.40 MiB；较上一轮 Chrome `--app` 路线基线 3,296,256 B +269,824 B，+8.2%，≤3.5 MiB，余量 103,936 B）；`src/web/dist` index.html 59,306 B、embed.js 15,001 B，合计 **74,307 B**（AI JS 按需从 `src/web/ai/*` 加载）。FPS（12×1s 采样 + adb 连续滑动）：第三轮 `?app=1` 空闲 avg 59.82（sd 0.54，min 58.8）/ AI fake provider + dry-run 59.38（sd 3.95，min 52.7）；第四轮复核（帧管线未改）`?embed=1` 空闲 avg 59.05（sd 2.13，min 52.7）、`?app=1` AI fake provider + dry-run avg 59.75（sd 0.59，min 58.7）。iPhone 真机本轮 USB 在线（iOS 27.0，端口 18098），无边框窗口、去外框（`rect` == `client`）、标题栏拖动、收起式工具栏与设置面板均已真机验收。
 - 多设备选择：同时连接 Android 与 iPhone 时执行无参数 `phonebeam`，外层 Node CLI 列出两台设备并等待输入；输入 `2` 成功选择 iPhone 并启动独立窗口；Rust 核心直接运行遇到多设备时打印设备表并以退出码 2 返回，不读 stdin。
@@ -450,6 +452,8 @@ phonebeam/
 
 已知边界：
 
+- **iOS 断流自动重连（v0.1.14）**：仅当本次会话已经出过至少一帧画面（收到首个 `config`）后中断才进入重连循环；首次连接就失败（未出过画面）仍按原行为报错退出，方便 CLI / 脚本尽早发现设备未信任、未解锁或 DDI 失败。重连**没有次数上限**，退避 1s → 2s → 4s → 5s 后固定每 5 s 重试一次，直到恢复或进程退出；重连期间 `/health` 的 `state` 为 `reconnecting`（保留上一次 `config`，`error` 为 `null`），新连上的 WS 客户端会先收到该 `status`。重连会重新执行 `Link::usb` / `screen()` / `Hid` / `watch::orientation` / `mirror::stream`，旧的 link、HID 与异步任务随本次 attempt 一起释放，不新增后台任务；`ready` 只在首帧时触发一次。iPhone 静止主屏时 DisplayService 会暂停发帧（仅 RTCP 保活），此时画面冻结但状态保持 `streaming`、**不会**触发重连（没有画面 watchdog），点亮/滑动/切 App 后自然恢复——这是 iOS 系统行为，打开有动画的 App 即可持续 60 fps。
+- **外部不可变限制（不 unpublish、不回改已发布内容）**：npm 上旧版本（≤0.1.12）的 tarball 内二进制仍是当时的 `phonebeam 0.1.0`，其内嵌 README 文本也停留在旧版，属于已发布不可变内容，不回改也不 unpublish；GitHub 对旧 commit SHA 页面/raw/API 的缓存（含历史重写前旧 SHA 的截图残留缓存）无法由本仓库清除，只能随缓存自然过期；历史重写前已被 fork / 克隆 / 缓存副本保留的旧提交对象同样无法回收。
 - **Android 息屏**：手机锁屏休眠（Doze）时 adb 隧道可能超时（os error 10060），请保持亮屏或 `adb shell svc power stayon usb`；测试时如停在数字密码锁屏，滑动手势不会解锁属于正常系统行为。
 - **iOS 首次连接**：自动安装 DDI 可能较慢（已加 120s 超时）；需保持解锁。iPhone 未信任电脑时 `list` 仍会列出但状态为 `unpaired`。
 - **独立窗口与强杀**：`q` / `Ctrl+C` 会广播 `ended` 让独立窗口自行关闭并删除一次性 profile；若直接强杀进程，窗口会停留并显示重连，关闭该窗口后下次启动会自动清理残留 profile。WebView2 不可用或建窗失败时回落 Chrome `--app` 路径；两者都不可用时再回退到默认浏览器标签页（页面仍使用同一套一体化界面）。
