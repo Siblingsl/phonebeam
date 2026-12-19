@@ -169,7 +169,7 @@ phonebeam ios            # 明确投 iOS
 2. **记住窗口位置与大小**：`POST /window/remember {value}`，落盘 `%LOCALAPPDATA%\PhoneBeam\window.json`，下次启动按保存的外框矩形打开（客户区 == 外框矩形，无需再减 insets）。保存时过滤最小化图标态的假矩形（`-32000,-32000` / 199×34；`usable_rect()` + `IsIconic` 过滤，`save_rect` 再兜底校验）。
 3. **AI 服务配置**：按钮，真正懒加载 `/ai.js` 后打开 AI 设置面板（共享 `async function ensureAIPanel()`，挂载后再打开；失败给 toast「AI 模块加载失败」）。
 4. **快捷键说明**：Esc 收起工具栏/返回、Backspace 删除、Enter 回车、滚轮滚动、右键返回、双击标题栏最大化、音量按钮长按连续调节。
-5. **版本信息**：实时显示 `PhoneBeam v0.1.0 · 端口 · 窗口句柄 · 窗口样式 · 无边框 是/否 · 圆角偏好 <DWM 枚举值>`（去外框后固定为 `1` = `DWMWCP_DONOTROUND`）`· 设备名`。
+5. **版本信息**：实时显示 `PhoneBeam v<版本> · 端口 · 窗口句柄 · 窗口样式 · 无边框 是/否 · 圆角偏好 <DWM 枚举值>`（去外框后固定为 `1` = `DWMWCP_DONOTROUND`）`· 设备名`。`<版本>` 取自 `/window/info` 的 `version`（编译期 `CARGO_PKG_VERSION`）；`package.json`、`Cargo.toml`、`Cargo.lock` 三处版本由 `scripts/set-version.mjs` 保持同步，发布工作流在构建前自动把三处一起升到同一版本，`phonebeam version`、`/window/info` 与设置面板显示的就是 npm 发布版本。
 
 ### 嵌入与标签页模式不受影响
 
