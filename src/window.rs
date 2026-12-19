@@ -641,4 +641,18 @@ mod tests {
         assert_eq!(v["managed"], json!(false));
         assert!(v["version"].is_string());
     }
+
+    /// `phonebeam version`, `/window/info` and the settings panel all read
+    /// `CARGO_PKG_VERSION`; it must be the same version npm publishes (package.json).
+    #[test]
+    fn cargo_version_matches_package_json() {
+        let pkg = include_str!("../package.json");
+        let key = "\"version\"";
+        let at = pkg.find(key).expect("package.json has no version field");
+        let rest = &pkg[at + key.len()..];
+        let start = rest.find('"').expect("version has no opening quote") + 1;
+        let end = start + rest[start..].find('"').expect("version has no closing quote");
+        assert_eq!(&rest[start..end], env!("CARGO_PKG_VERSION"));
+        assert_eq!(info()["version"], json!(env!("CARGO_PKG_VERSION")));
+    }
 }
