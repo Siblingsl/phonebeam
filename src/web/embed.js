@@ -367,6 +367,7 @@
           st.state = 'streaming';
           this._configure(msg);
           this._layout();
+          this._setOverlay(''); // clears the reconnect notice / "连接中…" placeholder
           this.dispatchEvent(new CustomEvent('ready', { detail: msg }));
           break;
         case 'size':
@@ -384,6 +385,8 @@
         }
         case 'status':
           if (msg.state) st.state = msg.state;
+          // Lightweight notice while the backend retries the device stream; a fresh config clears it.
+          if (msg.state === 'reconnecting') this._setOverlay('连接中断，正在重连…\n' + (msg.detail || ''));
           break;
         case 'error':
           st.error = msg.message;
