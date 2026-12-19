@@ -1,6 +1,6 @@
 {
   "name": "phonebeam",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "description": "PhoneBeam — open-source Android & iPhone USB screen mirroring, remote control and AI phone control for Windows, browser and Electron: one-command Rust CLI, frameless standalone window, embeddable <phone-beam> Web Component / iframe / npm package, local WebCodecs H.264/HEVC streaming, AI agent control of real devices via OpenAI-compatible LLMs, mirror iPhone on Windows without a Mac.",
   "license": "GPL-3.0-only",
   "main": "npm/index.js",
