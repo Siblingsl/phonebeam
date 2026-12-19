@@ -149,6 +149,8 @@ pub struct Hub {
     pub bytes: AtomicU64,
     pub clients: AtomicU64,
     pub state: Mutex<String>,
+    /// Detail of the last `Status` item (kept so a client joining mid-reconnect gets the hint).
+    pub status_detail: Mutex<String>,
     pub last_error: Mutex<Option<String>>,
     pub started: Instant,
 }
@@ -176,6 +178,7 @@ impl Hub {
             bytes: AtomicU64::new(0),
             clients: AtomicU64::new(0),
             state: Mutex::new("starting".into()),
+            status_detail: Mutex::new(String::new()),
             last_error: Mutex::new(None),
             started: Instant::now(),
         });
@@ -208,8 +211,9 @@ impl Hub {
                 }
                 self.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
             }
-            StreamItem::Status { state, .. } => {
+            StreamItem::Status { state, detail } => {
                 *self.state.lock().unwrap() = state.to_string();
+                *self.status_detail.lock().unwrap() = detail.clone();
             }
             StreamItem::Error(e) => {
                 *self.last_error.lock().unwrap() = Some(e.clone());
@@ -332,6 +336,39 @@ mod tests {
             vec!["tap", "swipe", "long_press"]
         );
         assert!(!gestures_for("ios").contains(&"pinch".to_string()));
+    }
+
+    #[test]
+    fn reconnecting_status_is_tracked_and_keeps_the_last_config() {
+        let cfg = |codec: &str| VideoConfig {
+            platform: "ios".into(),
+            device: "iPhone".into(),
+            codec: codec.into(),
+            mime: "video/hevc".into(),
+            width: 1170,
+            height: 2532,
+            description: "AAAA".into(),
+            rotation: 0,
+            gestures: gestures_for("ios"),
+        };
+        let (hub, _rx) = Hub::new("ios", "udid", "iPhone");
+        hub.publish(StreamItem::Config(cfg("hvc1.A")));
+        hub.publish(StreamItem::Status {
+            state: "reconnecting",
+            detail: "keep the iPhone unlocked; retrying in 1s".into(),
+        });
+        assert_eq!(*hub.state.lock().unwrap(), "reconnecting");
+        assert_eq!(*hub.status_detail.lock().unwrap(), "keep the iPhone unlocked; retrying in 1s");
+        // The last good config stays cached (used for the first keyframe request / rotation),
+        // but the state tells a late subscriber to greet with the reconnect status.
+        assert_eq!(hub.current_config().map(|c| c.codec), Some("hvc1.A".to_string()));
+        let h = hub.health();
+        assert_eq!(h["state"], "reconnecting");
+        assert!(h["error"].is_null(), "a reconnect is a status, not an error");
+        // The recovered stream publishes a fresh Config, which flips the state back to streaming.
+        hub.publish(StreamItem::Config(cfg("hvc1.B")));
+        assert_eq!(*hub.state.lock().unwrap(), "streaming");
+        assert_eq!(hub.current_config().map(|c| c.codec), Some("hvc1.B".to_string()));
     }
 
     #[test]
