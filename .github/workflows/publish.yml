@@ -31,15 +31,12 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Test and build
-        run: |
-          cargo test --release
-          cargo build --release
-
-      - name: Publish to npm
+      # One product version for npm and the native binary: package.json is the source,
+      # Cargo.toml / Cargo.lock are synced to it before the build so `phonebeam version`,
+      # `/window/info` and the settings panel report the same version that is published.
+      - name: Resolve and sync version
+        id: ver
         shell: pwsh
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           $registry = "https://registry.npmjs.org/"
           $local = (Get-Content package.json -Raw | ConvertFrom-Json).version
@@ -61,25 +58,48 @@ jobs:
             return $false
           }
 
-          $bumped = $false
           if (-not $latest -or -not (Is-Greater $local $latest)) {
             & npm version patch --no-git-tag-version
             if ($LASTEXITCODE -ne 0) { throw "npm version failed" }
-            $bumped = $true
-            $local = (Get-Content package.json -Raw | ConvertFrom-Json).version
           }
+          $target = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          & node scripts/set-version.mjs $target
+          if ($LASTEXITCODE -ne 0) { throw "set-version failed" }
+          & node scripts/set-version.mjs --check
+          if ($LASTEXITCODE -ne 0) { throw "version manifests are not in sync" }
+          $changed = (& git diff --name-only -- package.json Cargo.toml Cargo.lock) -join ', '
+          Write-Host "Target phonebeam@$target (npm latest: $latest; manifests changed: $changed)"
+          "version=$target" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "latest=$latest" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-          Write-Host "Publishing phonebeam@$local (npm latest: $latest)"
+      - name: Test and build
+        run: |
+          cargo test --release
+          cargo build --release
+
+      - name: Publish to npm
+        shell: pwsh
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          $registry = "https://registry.npmjs.org/"
+          $target = "${{ steps.ver.outputs.version }}"
+          $latest = "${{ steps.ver.outputs.latest }}"
+          $local = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($local -ne $target) { throw "package.json is $local but the planned version is $target" }
+          $built = (& ".\target\release\phonebeam.exe" version | Out-String).Trim()
+          Write-Host "Built binary reports: $built"
+          if ($built -ne "phonebeam $target") { throw "built binary version mismatch: '$built' (expected 'phonebeam $target')" }
+
+          Write-Host "Publishing phonebeam@$target (npm latest: $latest)"
           & npm publish --registry $registry
           if ($LASTEXITCODE -ne 0) { throw "npm publish failed" }
 
-          if ($bumped) {
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add package.json
-            & git diff --cached --quiet
-            if ($LASTEXITCODE -ne 0) {
-              git commit -m "chore: release v$local [skip ci]"
-              git push
-            }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          & git add package.json Cargo.toml Cargo.lock
+          & git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "chore: release v$target [skip ci]"
+            git push
           }
